@@ -651,6 +651,7 @@ maskYoungModulus=270e9
 maskPoissonRatio=0.27
 maskViscosity=-1
 maskShearActivationVolume=-1
+maskIntrinsicStress=0
 ```
 
 ---

@@ -80,7 +80,8 @@ int main(int argc, char **argv) {
                                            "maskYoungModulus",
                                            "maskPoissonRatio",
                                            "maskViscosity",
-                                           "maskShearActivationVolume"};
+                                           "maskShearActivationVolume",
+                                           "maskIntrinsicStress"};
   for (const auto &entry : params.m)
     if (knownKeys.count(entry.first) == 0)
       log.addWarning("Unknown config key '" + entry.first + "' ignored.")
@@ -163,6 +164,10 @@ int main(int argc, char **argv) {
     maskParams.viscosity = params.get("maskViscosity");
   if (params.get("maskShearActivationVolume") >= NumericType(0))
     maskParams.shearActivationVolume = params.get("maskShearActivationVolume");
+  // Built-in in-plane stress of the film (Pa, tension positive); 0 =
+  // stress-free.
+  if (params.m.count("maskIntrinsicStress"))
+    maskParams.intrinsicStress = params.get("maskIntrinsicStress");
   model->setMaskParameters(maskParams);
 
   meshTimer.start();

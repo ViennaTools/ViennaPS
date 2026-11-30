@@ -46,7 +46,7 @@ KNOWN_KEYS = {
     "orientation", "maxGridPoints", "outputPrefix", "mechanicsIterations",
     "mechanicsTolerance", "couplingIterations", "couplingTolerance",
     "maskPoissonRatio", "maskYoungModulus", "maskViscosity",
-    "maskShearActivationVolume",
+    "maskShearActivationVolume", "maskIntrinsicStress",
 }
 for key in cfg.keys() - KNOWN_KEYS:
     log.addWarning(f"Unknown config key '{key}' ignored.").print()
@@ -148,6 +148,8 @@ if cfg.get("maskViscosity", -1.0) >= 0.0:
     mask_params.viscosity = cfg["maskViscosity"]
 if cfg.get("maskShearActivationVolume", -1.0) >= 0.0:
     mask_params.shearActivationVolume = cfg["maskShearActivationVolume"]
+# Built-in in-plane stress of the film (Pa, tension positive); 0 = stress-free.
+mask_params.intrinsicStress = cfg.get("maskIntrinsicStress", 0.0)
 model.setMaskParameters(mask_params)
 model.setGpuMode(cfg.get("useGpu", "cpu"))
 

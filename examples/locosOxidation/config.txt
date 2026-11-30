@@ -51,6 +51,9 @@ maskYoungModulus=270e9      # Pa; Si3N4 at 1000 C
 maskPoissonRatio=0.27
 maskViscosity=-1
 maskShearActivationVolume=-1
+# Built-in stress of the film (Pa, tension positive), equibiaxial in the film
+# plane and held in the film's current frame; 0 = stress-free film.
+maskIntrinsicStress=0
 
 # Log verbosity: error | warning | info (default) | timing | intermediate | debug
 # Set to "timing" to print per-phase wall-time breakdowns alongside normal output.
