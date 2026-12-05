@@ -1096,6 +1096,14 @@ class Oxidation(ProcessModel):
         """
         Activation volume of the oxide diffusivity on the pressure (m³). Default 4e-29 (40 Å³).
         """
+    def setDiffusionCompressionOnly(self, enable: bool) -> None:
+        """
+        Diffusivity stress law only under compression (tension leaves D unchanged). Default false (both signs).
+        """
+    def setThinOxideRegime(self, enable: bool) -> None:
+        """
+        Massoud thin-regime growth-rate enhancement in dry O2 (Massoud, Plummer and Irene 1985, Eq. 9 with Table I), applied to the surface reaction rate at the local oxide thickness. Dry only; default false.
+        """
     @typing.overload
     def setGpuMode(self, mode: viennaps._core.GpuMode) -> None:
         """
@@ -1181,6 +1189,14 @@ class Oxidation(ProcessModel):
     def setShearActivationVolume(self, volume: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
         Stress-dependent oxide viscosity: shear activation volume (m³); 0 = linear viscosity. Default 3e-28 (300 Å³).
+        """
+    def setOxideViscosity(self, viscosity: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Low-stress oxide viscosity (Pa hr) at the process temperature in place of the Arrhenius law; <= 0 = that law (default).
+        """
+    def setOxideShearModulus(self, modulus: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Shear modulus (Pa) of the Maxwell oxide; 0 = purely viscous oxide, < 0 = the preset 3e10 Pa (default).
         """
     def setSiliconMaterial(self, mat: viennaps._core.Material) -> None:
         """

@@ -1614,10 +1614,28 @@ template <int D> void bindApi(py::module &module) {
            &Oxidation<T, D>::setShearActivationVolume, py::arg("volume"),
            "Stress-dependent oxide viscosity: shear activation volume (m³); "
            "0 = linear viscosity. Default 3e-28 (300 Å³).")
+      .def("setOxideViscosity", &Oxidation<T, D>::setOxideViscosity,
+           py::arg("viscosity"),
+           "Low-stress oxide viscosity (Pa hr) at the process temperature in "
+           "place of the Arrhenius law; <= 0 = that law (default).")
+      .def("setOxideShearModulus", &Oxidation<T, D>::setOxideShearModulus,
+           py::arg("modulus"),
+           "Shear modulus (Pa) of the Maxwell oxide; 0 = purely viscous "
+           "oxide, < 0 = the preset 3e10 Pa (default).")
       .def("setDiffusionActivationVolume",
            &Oxidation<T, D>::setDiffusionActivationVolume, py::arg("volume"),
            "Activation volume of the oxide diffusivity on the pressure (m³). "
            "Default 4e-29 (40 Å³).")
+      .def("setDiffusionCompressionOnly",
+           &Oxidation<T, D>::setDiffusionCompressionOnly, py::arg("enable"),
+           "Diffusivity stress law only under compression (tension leaves D "
+           "unchanged). Default false (both signs).")
+      .def("setThinOxideRegime", &Oxidation<T, D>::setThinOxideRegime,
+           py::arg("enable"),
+           "Massoud thin-regime growth-rate enhancement in dry O2 (Massoud, "
+           "Plummer and Irene 1985, Eq. 9 with Table I), applied to the "
+           "surface reaction rate at the local oxide thickness. Dry only; "
+           "default false.")
       .def("setMaxGridPoints", &Oxidation<T, D>::setMaxGridPoints,
            py::arg("maxGridPoints"),
            "Maximum Cartesian grid points for the diffusion/mechanics solve.")

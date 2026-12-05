@@ -41,8 +41,9 @@ KNOWN_KEYS = {
     "padOxideThickness", "maskThickness", "maskEdge", "maskPermeabilityRatio",
     "maskBarrierOnly", "dealGroveB", "dealGroveBoA", "oxidationTime",
     "initialTimeStep", "regridDelta", "stressDependentOxidation",
-    "reactionActivationVolume", "diffusionActivationVolume",
-    "shearActivationVolume", "timeStep", "temperature", "pressure", "oxidant",
+    "reactionActivationVolume", "diffusionActivationVolume", "diffusionCompressionOnly",
+    "thinOxideRegime",
+    "shearActivationVolume", "oxideViscosity", "timeStep", "temperature", "pressure", "oxidant",
     "orientation", "maxGridPoints", "outputPrefix", "mechanicsIterations",
     "mechanicsTolerance", "couplingIterations", "couplingTolerance",
     "maskPoissonRatio", "maskYoungModulus", "maskViscosity",
@@ -129,9 +130,16 @@ if cfg.get("reactionActivationVolume", 0.0) > 0.0:
     model.setReactionActivationVolume(cfg["reactionActivationVolume"])
 if cfg.get("diffusionActivationVolume", 0.0) > 0.0:
     model.setDiffusionActivationVolume(cfg["diffusionActivationVolume"])
+# Diffusivity law only under compression; tension leaves D unchanged (default: both signs).
+model.setDiffusionCompressionOnly(flag("diffusionCompressionOnly", False))
+# Massoud thin-regime growth-rate enhancement (dry O2 only; default off).
+model.setThinOxideRegime(flag("thinOxideRegime", False))
 # Eyring oxide viscosity (m^3); < 0 = model default (300 A^3), 0 = linear.
 if cfg.get("shearActivationVolume", -1.0) >= 0.0:
     model.setShearActivationVolume(cfg["shearActivationVolume"])
+# Low-stress oxide viscosity (Pa hr) at the process temperature; <= 0 or absent = the Arrhenius law.
+if cfg.get("oxideViscosity", -1.0) > 0.0:
+    model.setOxideViscosity(cfg["oxideViscosity"])
 if "maxGridPoints" in cfg:
     model.setMaxGridPoints(int(cfg["maxGridPoints"]))
 model.setMechanicsIterations(int(cfg["mechanicsIterations"]))

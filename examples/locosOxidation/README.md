@@ -555,6 +555,8 @@ ratios.
 | `stressDependentOxidation` | true | Stress-dependent kinetics on/off (`setStressDependentOxidation`) |
 | `reactionActivationVolume` V_k | 2.5×10⁻²⁹ m³ (25 Å³) | Reaction rate vs interface normal stress, `k = k₀ exp(σ_nn V_k / k_BT)`, retarding only; Kao-calibrated |
 | `diffusionActivationVolume` V_D | 4×10⁻²⁹ m³ (40 Å³) | Diffusivity vs pressure, `D = D₀ exp(−p V_D / k_BT)`; Kao-calibrated |
+| `diffusionCompressionOnly` | false | true: the diffusivity law acts only under compression (p > 0) and tension leaves D = D₀ (Senez et al. 1996, Eq. 1); config key of the same name |
+| `thinOxideRegime` | false | true: Massoud thin-regime growth-rate enhancement in dry O₂ (Massoud, Plummer and Irene, J. Electrochem. Soc. 132, 2685 (1985), Eq. 9 with Table I), dX/dt = B/(2X + A) + (B/A)(R₁ e^(−X/L₁) + R₂ e^(−X/L₂)) with R = C/(B/A), applied as a factor on the surface reaction rate at the local oxide thickness X that reproduces this law for planar growth (the extra growth consumes oxidant, so none appears under an impermeable mask); ignored for wet oxidation; config key of the same name |
 | `maskTransferCoefficient` | 0 | Nitride is a perfect oxidant block |
 
 ### Deformation parameters (inside ViennaLS)
@@ -565,6 +567,7 @@ ratios.
 | `shearModulus` G | 3×10¹⁰ Pa | Maxwell deviatoric relaxation |
 | `stressTimeStep` Δt | per substep | Maxwell relaxation time step |
 | `shearActivationVolume` V_c | 3×10⁻²⁸ m³ (300 Å³) | Stress-dependent viscosity η₀·x/sinh x; 0 = linear |
+| `oxideViscosity` | −1 (Arrhenius law) | Config key: low-stress oxide viscosity η₀ in Pa·hr at the process temperature (`setOxideViscosity`), replacing the Arrhenius law; ≤ 0 keeps the law |
 | `mechanicsIterations` | 300 (config) | Maximum viscosity iterations (one velocity–pressure solve each) |
 | `mechanicsTolerance` | 10⁻⁴ | Relative velocity change at which the viscosity iteration stops |
 
@@ -652,6 +655,9 @@ maskPoissonRatio=0.27
 maskViscosity=-1
 maskShearActivationVolume=-1
 maskIntrinsicStress=0
+diffusionCompressionOnly=0
+thinOxideRegime=0
+oxideViscosity=-1
 ```
 
 ---

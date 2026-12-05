@@ -54,6 +54,15 @@ maskShearActivationVolume=-1
 # Built-in stress of the film (Pa, tension positive), equibiaxial in the film
 # plane and held in the film's current frame; 0 = stress-free film.
 maskIntrinsicStress=0
+# Stress-dependent diffusivity only under compression (Senez et al. 1996);
+# 0 = the law acts on both signs (tension raises D).
+diffusionCompressionOnly=0
+# Massoud thin-regime growth-rate enhancement in dry O2 (Massoud, Plummer and
+# Irene 1985, Eq. 9 with Table I); 0 = off. Ignored for wet oxidation.
+thinOxideRegime=0
+# Low-stress oxide viscosity (Pa hr) at the process temperature; -1 = the
+# model's Arrhenius law (wet 3.0e9, dry 6.5e11 Pa hr at 1000 C).
+oxideViscosity=-1
 
 # Log verbosity: error | warning | info (default) | timing | intermediate | debug
 # Set to "timing" to print per-phase wall-time breakdowns alongside normal output.

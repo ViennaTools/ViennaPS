@@ -94,6 +94,9 @@ class Oxidation : public ProcessModelBase<NumericType, D> {
   NumericType regridDelta_ = NumericType(0);
   NumericType regridFactor_ = NumericType(2);
   NumericType cflFactor_ = NumericType(0.499);
+  // Step estimate (hr) at the end of the last apply, the CFL step of its
+  // last substep's speeds; the next apply of this model starts from it.
+  NumericType carriedStepEstimate_ = NumericType(0);
   NumericType initialOxideThickness_ = NumericType(0.002); // µm (2 nm)
   // The 2-D solve needs the oxide to span this many grid cells: diffusion and
   // mechanics live on the grid points between the Si and the oxide surface.
@@ -120,6 +123,15 @@ class Oxidation : public ProcessModelBase<NumericType, D> {
   // < 0 = preset (300 A^3), 0 = linear viscosity.
   NumericType shearActivationVolume_ = NumericType(-1);
   NumericType diffusionActivationVolume_ = NumericType(4.0e-29);
+  bool diffusionCompressionOnly_ = false;
+  // Massoud thin-regime term (dry O2), see setThinOxideRegime.
+  bool thinOxideRegime_ = false;
+  // Low-stress oxide viscosity (Pa hr) at the process temperature; <= 0 =
+  // the Arrhenius law in computeDefParams.
+  NumericType oxideViscosity_ = NumericType(-1);
+  // Shear modulus (Pa) of the Maxwell oxide; < 0 = the preset (3e10 Pa),
+  // 0 = purely viscous oxide.
+  NumericType oxideShearModulus_ = NumericType(-1);
   std::size_t maxGridPoints_ = 5000000;
   unsigned couplingIterations_ = 30;
   NumericType couplingTolerance_ = NumericType(5e-2);
@@ -273,11 +285,41 @@ public:
     shearActivationVolume_ = std::max(volume, NumericType(0));
   }
 
+  // Low-stress oxide viscosity (Pa hr) at the process temperature, used in
+  // place of the Arrhenius law (e.g. Senez et al. 1996, Table II: 2e14 P =
+  // 5.56e9 Pa hr for wet oxide at 1000 C).  <= 0 = the Arrhenius law
+  // (default).
+  void setOxideViscosity(NumericType viscosity) {
+    oxideViscosity_ = viscosity;
+  }
+
+  // Shear modulus (Pa) of the Maxwell oxide, relaxation time viscosity /
+  // modulus.  0 = purely viscous oxide; < 0 = the preset's 3e10 Pa (default).
+  void setOxideShearModulus(NumericType modulus) {
+    oxideShearModulus_ = modulus;
+  }
+
   // Stress-coupling activation volume for oxide diffusivity (m^3), acting on
   // the pressure.  Default 4e-29 (40 Å³).
   void setDiffusionActivationVolume(NumericType volume) {
     diffusionActivationVolume_ = volume;
   }
+
+  // true: the diffusivity law acts only under compression (p > 0), tension
+  // leaves D unchanged (Senez et al. 1996 Eq. 1). Default false (both signs).
+  void setDiffusionCompressionOnly(bool enable) {
+    diffusionCompressionOnly_ = enable;
+  }
+
+  // Thin-regime growth-rate enhancement in dry O2 (Massoud, Plummer and
+  // Irene, J. Electrochem. Soc. 132, 2685 (1985), Eq. [9] with Table I):
+  //   dX/dt = B/(2X + A) + C1 exp(-X/L1) + C2 exp(-X/L2),
+  // applied as a factor on the surface reaction rate at the local oxide
+  // thickness X that makes planar growth follow Eq. [9] exactly
+  // (viennals::OxidationParameters::thinRegimeRatio1), in the 2-D solve and
+  // in the 1-D start-up.  Dry oxidation only (ignored with a warning for
+  // wet); Table I covers 800-1000 C.  Default false.
+  void setThinOxideRegime(bool enable) { thinOxideRegime_ = enable; }
 
   // Maximum Cartesian grid points in the ViennaLS diffusion/mechanics solve.
   void setMaxGridPoints(std::size_t maxGridPoints) {
@@ -647,6 +689,13 @@ private:
     const NumericType userStepCap =
         timeStep_ > NumericType(0) ? timeStep_
                                    : std::numeric_limits<NumericType>::max();
+    // An apply that continues a run (no oxide start-up in it) starts from
+    // the step the last apply reached, so the step follows the growth across
+    // output times.  Its first substep is CFL-checked like every other.
+    const bool continuing =
+        carriedStepEstimate_ > NumericType(0) && startupTime <= NumericType(0);
+    const NumericType firstStep =
+        continuing ? std::min(userStepCap, carriedStepEstimate_) : seedStep;
 
     ls::OxidationCouplingParameters coupling;
     coupling.maxIterations = couplingIterations_;
@@ -656,7 +705,7 @@ private:
       const std::string mode = (maskIdx >= 0) ? "LOCOS" : "standard";
       const std::string oxStr =
           util::toString(oxidant_) + " (" + util::toString(orientation_) + ")";
-      const NumericType initDt = std::min(userStepCap, seedStep);
+      const NumericType initDt = std::min(userStepCap, firstStep);
       Logger::getInstance()
           .addInfo("Oxidation: starting " + mode +
                    " simulation"
@@ -682,6 +731,32 @@ private:
                    std::to_string(initDt) + " hr")
           .print();
     }
+    if (thinOxideRegime_) {
+      if (oxidant_ != OxidantType::DRY) {
+        Logger::getInstance()
+            .addWarning("Oxidation: the thin-regime term (setThinOxideRegime) "
+                        "applies to dry O2 only; ignored for wet oxidation.")
+            .print();
+      } else {
+        const auto thin = massoudThinRegime();
+        Logger::getInstance()
+            .addInfo("Oxidation: thin-regime term (Massoud et al. 1985, Eq. "
+                     "[9]), dX/dt = B/(2X + A) + (B/A) (" +
+                     std::to_string(thin.ratio1) + " exp(-X/" +
+                     std::to_string(thin.length1 * 1e3) + " nm) + " +
+                     std::to_string(thin.ratio2) + " exp(-X/" +
+                     std::to_string(thin.length2 * 1e3) + " nm))")
+            .print();
+        if (temperature_ < NumericType(800) ||
+            temperature_ > NumericType(1000))
+          Logger::getInstance()
+              .addWarning("Oxidation: the thin-regime term is fitted at "
+                          "800-1000 °C (Massoud et al. 1985, Table I); "
+                          "extrapolated to " +
+                          std::to_string(temperature_) + " °C.")
+              .print();
+      }
+    }
 
     const std::string modeLabel = (maskIdx >= 0) ? "LOCOS" : "Oxidation";
 
@@ -705,8 +780,8 @@ private:
 
     NumericType time = startupTime;
     unsigned substep = 0;
-    NumericType nextStepEstimate = seedStep;
-    NumericType lastAcceptedDt = seedStep;
+    NumericType nextStepEstimate = firstStep;
+    NumericType lastAcceptedDt = firstStep;
     constexpr NumericType maxStepGrowth = NumericType(2);
     const NumericType timeEps = NumericType(1e-9) * time_;
     while (time_ - time > timeEps) {
@@ -769,6 +844,8 @@ private:
                              ? std::min(userStepCap, cflStep(maxV))
                              : std::min(userStepCap, actualDt);
     }
+    if (substep > 0)
+      carriedStepEstimate_ = nextStepEstimate;
     if (Logger::hasInfo())
       Logger::getInstance()
           .addInfo("Oxidation: " + modeLabel + " complete — " +
@@ -863,16 +940,80 @@ private:
     const NumericType resolved = resolvedOxideCells_ * gridDelta;
     const NumericType aSlowest =
         dealGroveA(rates.BoA * std::min(NumericType(1), ratio));
+
+    // Thin-regime law (setThinOxideRegime): the 2-D solve makes planar growth
+    // follow Massoud's Eq. [9], so the start-up integrates it,
+    //   dX/dt = f(X; k) = B / (2X + B/k + B/h) + k E(X),
+    //   E = R1 exp(-X/L1) + R2 exp(-X/L2),
+    // with the face's linear rate k: the start-up time of the slowest face by
+    // Simpson's rule, each face's thickness by RK4, both in steps of at most a
+    // fiftieth of the shorter decay length of growth.  Without the law the
+    // closed Deal-Grove forms above are used unchanged.
+    const NumericType h = params.transferCoefficient;
+    const bool thinOn = (params.thinRegimeRatio1 > 0. &&
+                         params.thinRegimeLength1 > 0.) ||
+                        (params.thinRegimeRatio2 > 0. &&
+                         params.thinRegimeLength2 > 0.);
+    NumericType shortest = std::numeric_limits<NumericType>::max();
+    if (params.thinRegimeRatio1 > 0. && params.thinRegimeLength1 > 0.)
+      shortest = std::min(shortest, NumericType(params.thinRegimeLength1));
+    if (params.thinRegimeRatio2 > 0. && params.thinRegimeLength2 > 0.)
+      shortest = std::min(shortest, NumericType(params.thinRegimeLength2));
+    const NumericType growthStep = shortest / NumericType(50);
+    auto growthRate = [&](NumericType x, NumericType k) {
+      NumericType e = NumericType(0);
+      if (params.thinRegimeRatio1 > 0. && params.thinRegimeLength1 > 0.)
+        e += params.thinRegimeRatio1 * std::exp(-x / params.thinRegimeLength1);
+      if (params.thinRegimeRatio2 > 0. && params.thinRegimeLength2 > 0.)
+        e += params.thinRegimeRatio2 * std::exp(-x / params.thinRegimeLength2);
+      return B / (NumericType(2) * x + B / k + B / h) + k * e;
+    };
+    auto growthTime = [&](NumericType k, NumericType x) { // native -> x
+      const std::size_t m =
+          2 * std::max<std::size_t>(
+                  100, static_cast<std::size_t>(std::ceil(
+                           std::max(x - native, NumericType(0)) /
+                           (NumericType(2) * growthStep))));
+      const NumericType dx = (x - native) / NumericType(m);
+      NumericType sum = NumericType(1) / growthRate(native, k) +
+                        NumericType(1) / growthRate(x, k);
+      for (std::size_t j = 1; j < m; ++j)
+        sum += NumericType(j % 2 ? 4 : 2) /
+               growthRate(native + NumericType(j) * dx, k);
+      return sum * dx / NumericType(3);
+    };
+    auto thicknessAfter = [&](NumericType k, NumericType t) {
+      const NumericType fastest = growthRate(native, k);
+      const std::size_t steps = std::min<std::size_t>(
+          1000000, std::max<std::size_t>(
+                       400, static_cast<std::size_t>(
+                                std::ceil(fastest * t / growthStep))));
+      const NumericType dt = t / NumericType(steps);
+      NumericType x = native;
+      for (std::size_t j = 0; j < steps; ++j) {
+        const NumericType k1 = growthRate(x, k);
+        const NumericType k2 = growthRate(x + NumericType(0.5) * dt * k1, k);
+        const NumericType k3 = growthRate(x + NumericType(0.5) * dt * k2, k);
+        const NumericType k4 = growthRate(x + dt * k3, k);
+        x += dt * (k1 + NumericType(2) * (k2 + k3) + k4) / NumericType(6);
+      }
+      return x;
+    };
+    const NumericType kSlowest = rates.BoA * std::min(NumericType(1), ratio);
     const NumericType startup =
-        std::min(time_, tau(aSlowest, resolved) - tau(aSlowest, native));
+        thinOn
+            ? std::min(time_, growthTime(kSlowest, resolved))
+            : std::min(time_, tau(aSlowest, resolved) - tau(aSlowest, native));
 
     auto grown = [&, startup](const Vec3D<NumericType> &normal) {
       NumericType c = NumericType(0);
       for (unsigned d = 0; d < D; ++d)
         c += normal[d] * NumericType(params.crystalAxis[d]);
-      const NumericType A =
-          dealGroveA(rates.BoA *
-                     (NumericType(1) + (ratio - 1) * (NumericType(1) - c * c)));
+      const NumericType k =
+          rates.BoA * (NumericType(1) + (ratio - 1) * (NumericType(1) - c * c));
+      if (thinOn)
+        return thicknessAfter(k, startup) - native;
+      const NumericType A = dealGroveA(k);
       return (std::sqrt(A * A + 4 * B * (startup + tau(A, native))) - A) / 2 -
              native;
     };
@@ -916,10 +1057,11 @@ private:
           .apply();
 
     const NumericType reached =
-        (std::sqrt(aSlowest * aSlowest +
-                   4 * B * (startup + tau(aSlowest, native))) -
-         aSlowest) /
-        2;
+        thinOn ? thicknessAfter(kSlowest, startup)
+               : (std::sqrt(aSlowest * aSlowest +
+                            4 * B * (startup + tau(aSlowest, native))) -
+                  aSlowest) /
+                     2;
     Logger::getInstance()
         .addInfo("Oxidation: 1-D start-up from " +
                  std::to_string(native * 1e3) + " to " +
@@ -958,6 +1100,12 @@ private:
         stressDependentOxidation_ ? reactionActivationVolume_ : NumericType(0);
     p.diffusionActivationVolume =
         stressDependentOxidation_ ? diffusionActivationVolume_ : NumericType(0);
+    p.diffusionCompressionOnly = diffusionCompressionOnly_;
+    const auto thin = massoudThinRegime();
+    p.thinRegimeRatio1 = thin.ratio1;
+    p.thinRegimeLength1 = thin.length1;
+    p.thinRegimeRatio2 = thin.ratio2;
+    p.thinRegimeLength2 = thin.length2;
     // Continuous crystal-axis correction applied per-face by
     // OxidationDiffusion:
     //   k(n) = k_base × [1 + (ratio − 1) × (1 − (n · axis)²)]
@@ -1020,8 +1168,11 @@ private:
     static const auto basePreset =
         viennals::OxidationPresets::oxideMechanics1000C(1.0);
     viennals::OxidationDeformationParameters p;
-    p.viscosity = viscosity;
-    p.shearModulus = basePreset.shearModulus;
+    p.viscosity =
+        (oxideViscosity_ > NumericType(0)) ? oxideViscosity_ : viscosity;
+    p.shearModulus = (oxideShearModulus_ >= NumericType(0))
+                         ? oxideShearModulus_
+                         : basePreset.shearModulus;
     p.shearActivationVolume = (shearActivationVolume_ < NumericType(0))
                                   ? basePreset.shearActivationVolume
                                   : shearActivationVolume_;
@@ -1103,6 +1254,65 @@ private:
         minTh = std::min(minTh, th);
     }
     return minTh;
+  }
+
+  // Massoud, Plummer and Irene, J. Electrochem. Soc. 132, 2685 (1985), lightly
+  // doped Si in dry O2 at 800-1000 C: Table I (C in A/min) and text (L in A).
+  //   C2 = C2_0 exp(-E_C2/kT), L2 independent of T: 69 / 78 / 60 A for
+  //     (100) / (111) / (110);
+  //   C1 = C1_0 exp(-E_C1/kT), separate fits above and below 900 C; L1 rises
+  //     from 7.7 A (800 C) to 12.4 A (1000 C) for (100), 10.9 to 17.1 A for
+  //     (111), 14.7 A for (110) (linear in T here, held outside the range).
+  // The model takes R_i = C_i / (B/A) with B/A at 1 atm
+  // (viennals::OxidationParameters::thinRegimeRatio1 turns them into the
+  // factor on k), so the excess scales with B/A, i.e. with the oxygen
+  // pressure (Eq. [11]: the rates at 0.1 and 0.01 atm are the 1 atm rates
+  // divided by a constant).  PolySi takes the (100) values.  Off (R = 0)
+  // unless setThinOxideRegime(true) and dry O2.
+  struct ThinRegime {
+    NumericType ratio1 = 0., length1 = 1e-3, ratio2 = 0., length2 = 6.9e-3;
+  };
+  ThinRegime massoudThinRegime() const {
+    ThinRegime thin;
+    if (!thinOxideRegime_ || oxidant_ != OxidantType::DRY)
+      return thin;
+    struct Row {
+      NumericType c2, e2, l2, c1High, e1High, c1Low, e1Low, l1At800, l1At1000;
+    };
+    Row row;
+    switch (orientation_) {
+    case SiliconOrientation::Si111:
+      row = {5.87e10, 2.32, 78., 4.87e12, 2.80, 4.33, 0.00, 10.9, 17.1};
+      break;
+    case SiliconOrientation::Si110:
+      row = {5.37e8, 1.80, 60., 3.21e14, 3.03, 3.22e9, 1.87, 14.7, 14.7};
+      break;
+    default: // Si100, PolySi
+      row = {6.57e10, 2.37, 69., 3.04e10, 2.24, 8.49, 0.00, 7.7, 12.4};
+      break;
+    }
+    const NumericType kT = kB_ * (temperature_ + NumericType(273.15));
+    const NumericType perMinToPerHr = NumericType(1e-4 * 60.); // A/min -> um/hr
+    const NumericType c2 = row.c2 * std::exp(-row.e2 / kT) * perMinToPerHr;
+    const bool high = temperature_ > NumericType(900);
+    const NumericType c1 = (high ? row.c1High * std::exp(-row.e1High / kT)
+                                 : row.c1Low * std::exp(-row.e1Low / kT)) *
+                           perMinToPerHr;
+    const NumericType f = std::clamp(
+        (temperature_ - NumericType(800)) / NumericType(200), NumericType(0),
+        NumericType(1));
+    const auto dg = dealGroveRow();
+    const NumericType linearAt1atm =
+        (rateBoA_override_ > NumericType(0))
+            ? rateBoA_override_
+            : dg.BoA0 * std::exp(-dg.EBoA / kT);
+    if (linearAt1atm <= NumericType(0))
+      return thin;
+    thin.ratio1 = c1 / linearAt1atm;
+    thin.length1 = (row.l1At800 + f * (row.l1At1000 - row.l1At800)) * 1e-4;
+    thin.ratio2 = c2 / linearAt1atm;
+    thin.length2 = row.l2 * 1e-4;
+    return thin;
   }
 
   DealGroveRates computeDealGroveRates() const {
