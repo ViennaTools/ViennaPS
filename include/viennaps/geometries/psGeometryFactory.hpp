@@ -209,6 +209,94 @@ public:
     return cutout;
   }
 
+  // NEW: makeTriangleStencil + makeHexagonStencil
+  lsDomainType makeTriangleStencil(std::array<NumericType, D> position,
+                                   NumericType sideLength,
+                                   NumericType height) const {
+    assert(setup_.isValid());
+    auto cutout = lsDomainType::New(setup_.grid());
+    auto mesh = viennals::Mesh<NumericType>::New();
+    
+    NumericType r_out = sideLength / std::sqrt(3.0);
+    NumericType const x = position[0];
+    NumericType const y = position[1];
+    NumericType const z_base = position[2];
+
+    mesh->insertNextNode(Vec3D<NumericType>{x, y + r_out, z_base});                                 
+    mesh->insertNextNode(Vec3D<NumericType>{x + sideLength / 2.0, y - r_out / 2.0, z_base});         
+    mesh->insertNextNode(Vec3D<NumericType>{x - sideLength / 2.0, y - r_out / 2.0, z_base});         
+
+    mesh->insertNextNode(Vec3D<NumericType>{x, y + r_out, z_base + height});                        
+    mesh->insertNextNode(Vec3D<NumericType>{x + sideLength / 2.0, y - r_out / 2.0, z_base + height});
+    mesh->insertNextNode(Vec3D<NumericType>{x - sideLength / 2.0, y - r_out / 2.0, z_base + height});
+
+    mesh->insertNextTriangle({0, 1, 2}); // Boden 
+    mesh->insertNextTriangle({3, 5, 4}); // Deckel 
+
+    mesh->insertNextTriangle({0, 3, 1});
+    mesh->insertNextTriangle({1, 3, 4});
+
+    mesh->insertNextTriangle({1, 4, 2});
+    mesh->insertNextTriangle({2, 4, 5});
+    
+    mesh->insertNextTriangle({2, 5, 0});
+    mesh->insertNextTriangle({0, 5, 3});
+
+    viennals::FromSurfaceMesh<NumericType, D>(cutout, mesh).apply();
+    return cutout;
+  }
+
+
+  lsDomainType makeHexagonStencil(std::array<NumericType, D> position,
+                                  NumericType characteristicSize,
+                                  NumericType height) const {
+    assert(setup_.isValid());
+    auto cutout = lsDomainType::New(setup_.grid());
+    auto mesh = viennals::Mesh<NumericType>::New();
+
+    NumericType const x_center = position[0];
+    NumericType const y_center = position[1];
+    NumericType const z_base = position[2];
+    NumericType r_out = characteristicSize / std::sqrt(3.0);
+
+    for (int i = 0; i < 6; ++i) {
+      NumericType angle = i * M_PI / 3.0;
+      mesh->insertNextNode(Vec3D<NumericType>{
+          x_center + r_out * std::cos(angle), y_center + r_out * std::sin(angle), z_base});
+    }
+
+    for (int i = 0; i < 6; ++i) {
+      NumericType angle = i * M_PI / 3.0;
+      mesh->insertNextNode(Vec3D<NumericType>{
+          x_center + r_out * std::cos(angle), y_center + r_out * std::sin(angle), z_base + height});
+    }
+
+    mesh->insertNextTriangle({0, 2, 1});
+    mesh->insertNextTriangle({0, 3, 2});
+    mesh->insertNextTriangle({0, 4, 3});
+    mesh->insertNextTriangle({0, 5, 4});
+    mesh->insertNextTriangle({6, 7, 8});
+    mesh->insertNextTriangle({6, 8, 9});
+    mesh->insertNextTriangle({6, 9, 10});
+    mesh->insertNextTriangle({6, 10, 11});
+
+    for (int i = 0; i < 6; ++i) {
+      int next = (i + 1) % 6;
+      int b_curr = i;          
+      int b_next = next;       
+      int t_curr = i + 6;      
+      int t_next = next + 6;   
+
+      mesh->insertNextTriangle({b_curr, b_next, t_curr});
+      mesh->insertNextTriangle({b_next, t_next, t_curr});
+    }
+
+    viennals::FromSurfaceMesh<NumericType, D>(cutout, mesh).apply();
+    return cutout;
+  }
+
+
+
 private:
   void saveSurfaceMesh(lsDomainType levelSet, const std::string &name) const {
     auto mesh = viennals::Mesh<NumericType>::New();
