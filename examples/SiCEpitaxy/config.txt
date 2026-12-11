@@ -1,0 +1,28 @@
+# Grid
+gridDelta = 0.05
+xExtent = 8.0
+yExtent = 8.0
+
+# Pillar Geometry
+# 1 = circle, 2 = box, 3 = triangle, 4 = hexagon
+pillarType = 4
+
+pillarSize = 3.5      
+pillarHeight = 7.0
+baseHeight = 0.0
+
+# Boundary Conditions
+periodicBoundary = 1
+
+# Process 
+processTime = 0.3333
+
+# Crystal growth rates [µm/h]
+R100 = 5.10
+R110 = 9.78
+R111 = 6.00
+R1bar11 = 3.36
+
+# Flux model 
+ThieleModulus = 0.5
+B = 0.7
