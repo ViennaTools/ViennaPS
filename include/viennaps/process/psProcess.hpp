@@ -8,6 +8,7 @@
 #include "psALPStrategy.hpp"
 #include "psAnalyticProcessStrategy.hpp"
 #include "psCallbackOnlyStrategy.hpp"
+#include "psCellSetStrategy.hpp"
 #include "psFluxProcessStrategy.hpp"
 #include "psGeometricProcessStrategy.hpp"
 #include "psOxidationStrategy.hpp"
@@ -68,8 +69,8 @@ public:
     context_.processDuration = duration;
   }
 
-  /// Where the last apply() spent its wall time, in seconds -- the level-set
-  /// arm's counterpart to the voxel step report's phase breakdown.
+  /// Where the last apply() spent its wall time, in seconds. This is the
+  /// level-set arm's counterpart to the voxel step report's phase breakdown.
   const ProcessingTimes &getProcessingTimes() const {
     return context_.processingTimes;
   }
@@ -161,6 +162,7 @@ private:
     // Add strategies in priority order
     strategies_.push_back(
         std::make_unique<GeometricProcessStrategy<NumericType, D>>());
+    strategies_.push_back(std::make_unique<CellSetStrategy<NumericType, D>>());
     strategies_.push_back(
         std::make_unique<OxidationStrategy<NumericType, D>>());
     strategies_.push_back(

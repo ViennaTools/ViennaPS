@@ -12,19 +12,19 @@ namespace viennaps {
 
 using namespace viennacore;
 
-/// The voxel arm as one self-contained object: hand it a Domain and a
-/// mechanism, and it owns everything the loose parts of the C++ examples
-/// wire by hand -- the cell set built from the domain's level sets WITH
-/// their materials, the deep solid margin, the gas cover above the tallest
+/// The voxel arm as one self-contained object. Given a Domain and a
+/// mechanism, it owns everything the loose parts of the C++ examples wire by
+/// hand: the cell set built from the domain's level sets with their
+/// materials, the deep solid margin, the gas cover above the tallest
 /// surface, the lattice, the fills, the labels, the chemistry, and the
 /// coverages. This is also the Python face of the voxel method, where
 /// keeping reference-held vectors alive by hand is not an option.
 ///
-/// The hard-won construction rules live here so no caller can miss them:
+/// The construction rules live here so no caller can miss them:
 /// the material map is REQUIRED (without it the cover material is never
 /// applied and gas reads as solid); the cover must clear the TALLEST
 /// surface or a mask's slot has no gas cells; the labels are COPIED from
-/// the cell set (discarding them once etched a mask at the silicon rate);
+/// the cell set (discarding them would etch a mask at the silicon rate);
 /// and a masked run whose initial state holds no Mask cell refuses to run.
 template <class NumericType, int D> class VoxelProcess {
   ChemicalMechanism<NumericType> mech_; ///< owned: the chemistry keeps a
@@ -41,9 +41,9 @@ public:
   using StepReport = typename VoxelChemistry<NumericType, D>::StepReport;
 
   /// `depthBelow`: solid margin under the deepest surface point the process
-  /// will reach -- an etch that runs out of lattice starves its floor.
-  /// `coverAbove`: gas above the TALLEST surface point -- a deposit grows
-  /// into it, and a masked etch needs its slot filled with gas cells.
+  /// will reach. An etch that runs out of lattice starves its floor.
+  /// `coverAbove`: gas above the tallest surface point. A deposit grows into
+  /// it, and a masked etch needs its slot filled with gas cells.
   VoxelProcess(SmartPointer<Domain<NumericType, D>> domain,
                const ChemicalMechanism<NumericType> &mech,
                NumericType depthBelow, NumericType coverAbove)
@@ -131,7 +131,7 @@ public:
   void setNormalEstimator(viennacs::NormalEstimator e) {
     chemistry_->setNormalEstimator(e);
   }
-  void setTraversalEngine(viennacs::TraversalEngine e) {
+  void setTraversalEngine(viennaray::TraversalEngine e) {
     chemistry_->setTraversalEngine(e);
   }
   void setUseGPU(bool use) { chemistry_->setUseGPU(use); }

@@ -14,9 +14,9 @@
 
 #include <gpu/raygTraceTriangle.hpp>
 
-#include <cmath>    // TEST (LS_IONNORM, GPU)
-#include <cstdlib>  // TEST (LS_IONNORM, GPU)
-#include <iostream> // TEST (LS_IONNORM, GPU)
+#include <cmath>    // averaged ion normal (LS_IONNORM)
+#include <cstdlib>  // averaged ion normal (LS_IONNORM)
+#include <iostream> // averaged ion normal (LS_IONNORM)
 
 namespace viennaps {
 
@@ -163,11 +163,11 @@ public:
       surfaceMesh_->maximumExtent = triangleMesh.maximumExtent;
     }
 
-    // TEST (LS_IONNORM, GPU, 2026-10-31): element normals averaged,
-    // area-weighted, over the elements within LS_IONNORM grid spacings, as in
+    // With LS_IONNORM set, the element normals are averaged, area-weighted,
+    // over the elements within LS_IONNORM grid spacings, as in
     // CPUTriangleEngine. calculateSourceFluxes appends them to the element
-    // data, where gpu::SurfaceChemistry's ion reads them for its incidence
-    // angle and reflection.
+    // data, where the ion of gpu::SurfaceChemistry reads them for its
+    // incidence angle and reflection.
     ionnorm::averaged.clear();
     if (const char *e = std::getenv("LS_IONNORM"); e && std::atof(e) > 0) {
       const NumericType radius =
@@ -189,7 +189,7 @@ public:
 #pragma omp parallel for schedule(static)
       for (size_t i = 0; i < numTris; ++i) {
         const auto close =
-            elementKdTree_->findNearestWithinRadius(centers[i], radius)
+            elementKdTree_->findNearestWithinRadius(centers[i], radius * radius) // the KD tree of ViennaCore 2.4 and later takes the squared radius
                 .value();
         std::array<double, 3> s{0., 0., 0.};
         double w = 0.;
@@ -240,7 +240,7 @@ public:
     this->timer_.start();
 
     CudaBuffer d_coverages; // device buffer for coverages
-    unsigned numCovElem = 0; // TEST (LS_IONNORM, GPU)
+    unsigned numCovElem = 0; // coverage arrays ahead of the averaged normals
     if (context.flags.useCoverages) {
       auto coverages = model_->getSurfaceModel()->getCoverages();
       assert(coverages);
@@ -254,9 +254,9 @@ public:
           .apply();
       rayTracer_.setElementData(d_coverages, numCov);
     }
-    // TEST (LS_IONNORM, GPU, 2026-10-31): the averaged element normals follow
-    // the coverages in the element data, three arrays x, y, z, where the ion
-    // of gpu::SurfaceChemistry reads them (ionNormalOffset = number of
+    // The averaged element normals (LS_IONNORM) follow the coverages in the
+    // element data, three arrays x, y, z, where the ion of
+    // gpu::SurfaceChemistry reads them (ionNormalOffset = number of
     // coverages).
     CudaBuffer d_elementData;
     if (!ionnorm::averaged.empty()) {
@@ -307,7 +307,7 @@ public:
     }
 
     d_coverages.free();
-    d_elementData.free(); // TEST (LS_IONNORM, GPU)
+    d_elementData.free(); // averaged ion normal (LS_IONNORM)
     this->timer_.finish();
 
     return ProcessResult::SUCCESS;
@@ -441,7 +441,7 @@ private:
   PostProcessingType postProcessing_;
 
   KDTreeType elementKdTree_;
-  bool ionnormAnnounced_ = false; // TEST (LS_IONNORM, GPU)
+  bool ionnormAnnounced_ = false; // averaged ion normal (LS_IONNORM)
   MeshType surfaceMesh_;
 
   bool rayTracerInitialized_ = false;

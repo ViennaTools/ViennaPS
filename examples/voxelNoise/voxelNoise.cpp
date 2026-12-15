@@ -128,7 +128,7 @@ static Field voxelArm(ps::ChemicalMechanism<T> mech,T time,int steps,
   ps::VoxelChemistry<T,D> vox(mech,lat,fill,material);
   vox.setRaysPerCell(rays);   // per SURFACE CELL, as the LS arm is per point
   vox.setNeutralCosinePower(COSPOW);
-  vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   auto cov=vox.makeCoverages();
   if(INITCOV) INITSWEEPS=vox.initialiseCoverages(cov,seed,100,T(1e-6));
   if(cells) *cells=vox.surfaceCellCount();
@@ -169,14 +169,14 @@ static void depth(const std::vector<Field>&runs,T &mean,T &sem){
   sem=m.size()<2?T(0):std::sqrt(s/(m.size()-1))/std::sqrt((T)m.size());
 }
 
-// THREE readings of the SAME voxel state, to separate a probe artefact from a
+// Three readings of the same voxel state, to separate a probe artefact from a
 // real difference:
-//   top  -- first cell from the top with f > 1e-6, surface at top-(1-f)*Delta
-//           (what every measurement so far has used)
-//   half -- same formula but keyed on the METHOD's own material rule, f >= 0.5
-//   vol  -- mass: column bottom + Delta * sum(f) over the whole column. No
-//           choice of "which cell holds the surface" enters, so a sub-cell
-//           reading error cannot survive here.
+//   top    first cell from the top with f > 1e-6, surface at top-(1-f)*Delta
+//          (the reading the other measurements in this file use)
+//   half   same formula but keyed on the method's own material rule, f >= 0.5
+//   vol    mass-based, column bottom + Delta * sum(f) over the whole column.
+//          No choice of "which cell holds the surface" enters, so a sub-cell
+//          reading error cannot survive here.
 struct Probes { T top=0, half=0, vol=0; };
 
 static Probes voxelProbes(ps::ChemicalMechanism<T> mech,T time,int steps,
@@ -207,7 +207,7 @@ static Probes voxelProbes(ps::ChemicalMechanism<T> mech,T time,int steps,
   }
   ps::VoxelChemistry<T,D> vox(mech,lat,fill,material);
   vox.setRaysPerCell(rays);
-  vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   auto cov=vox.makeCoverages();
   const auto &dims=lat.dims();
   auto read=[&](){
@@ -444,11 +444,11 @@ int main(int argc,char**argv){
   }
 
   if(mode=="zero"){
-    // Null test: build the geometry, put it through the whole flow with
-    // ZERO process time, read the surface again. Anything that moves here
-    // moved without any etching -- initialisation, the probe, or a pass in
-    // the step that runs regardless of dt. ABSOLUTE positions, not
-    // differences, so the two arms can also be compared at t = 0.
+    // A null test builds the geometry, puts it through the whole flow with
+    // zero process time and reads the surface again. Anything that moves here
+    // moved without any etching, through initialisation, the probe, or a pass
+    // in the step that runs regardless of dt. Positions are absolute, so the
+    // two arms can also be compared at t = 0.
     BLANKET=true; BLO=-20.; BHI=20.;
     auto bandMean=[](const Field &f){
       T sum=0; int n=0;
@@ -502,7 +502,7 @@ int main(int argc,char**argv){
         }
         ps::VoxelChemistry<T,D> vox(mech,lat,fill,material);
         vox.setRaysPerCell(400);
-        vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+        vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
         auto cov=vox.makeCoverages();
         const auto &dims=lat.dims();
         auto probe=[&](){

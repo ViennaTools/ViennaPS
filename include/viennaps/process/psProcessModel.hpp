@@ -37,6 +37,7 @@ protected:
 
   bool hasGPU = false; // indicates whether a GPU version of the model exists
   bool isALP = false;  // indicates whether the model is an atomic layer process
+  bool isCellSet = false; // indicates whether the model runs on cells (CellSetStrategy)
 
 public:
   virtual ~ProcessModelBase() = default;
@@ -48,6 +49,10 @@ public:
   virtual bool useFluxEngine() { return false; }
   virtual bool managesOwnPhysics() const { return false; }
   virtual void applyModel(SmartPointer<Domain<NumericType, D>>) {}
+  /// a model on cells (isCellSet): the whole process on the domain, for the
+  /// process duration (CellSetStrategy)
+  virtual void applyCellSet(SmartPointer<Domain<NumericType, D>> domain,
+                            const NumericType processDuration) {}
   virtual SmartPointer<ProcessModelBase<NumericType, D>> getGPUModel() {
     VIENNACORE_LOG_WARNING("Cannot convert CPU model to GPU model.");
     return nullptr;
@@ -60,6 +65,7 @@ public:
   auto getProcessName() const { return processName; }
   auto getProcessMetaData() const { return processMetaData; }
   auto isALPModel() const { return isALP; }
+  auto isCellSetModel() const { return isCellSet; }
   auto hasGPUModel() const { return hasGPU; }
 
   void setProcessName(const std::string &name) { processName = name; }

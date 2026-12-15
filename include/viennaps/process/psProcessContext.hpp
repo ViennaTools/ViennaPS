@@ -60,6 +60,7 @@ VIENNAPS_TEMPLATE_ND(NumericType, D) struct ProcessContext {
     bool useProcessParams = false;
     bool useCoverages = false;
     bool isALP = false;
+    bool isCellSet = false;
     bool isAnalytic = false;
     bool isGeometric = false;
     bool domainHasPeriodicBoundaries = false;
@@ -78,6 +79,7 @@ VIENNAPS_TEMPLATE_ND(NumericType, D) struct ProcessContext {
         model->getSurfaceModel()->getProcessParameters() != nullptr;
     flags.isAnalytic = model->getVelocityField() && !model->useFluxEngine();
     flags.isALP = model->isALPModel();
+    flags.isCellSet = model->isCellSetModel();
     flags.useCoverages = flags.isALP || flags.useCoverages;
 
     const auto &grid = domain->getGrid();
@@ -112,6 +114,7 @@ VIENNAPS_TEMPLATE_ND(NumericType, D) struct ProcessContext {
            << util::boolString(flags.useProcessParams)
            << "\n\tuseCoverages: " << util::boolString(flags.useCoverages)
            << "\n\tisALP: " << util::boolString(flags.isALP)
+           << "\n\tisCellSet: " << util::boolString(flags.isCellSet)
            << "\n\tisAnalytic: " << util::boolString(flags.isAnalytic)
            << "\n\tdomainHasPeriodicBoundaries: "
            << util::boolString(flags.domainHasPeriodicBoundaries);

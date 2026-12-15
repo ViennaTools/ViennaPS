@@ -340,7 +340,9 @@ private:
       }
 
       NumericType nearestDistance = std::numeric_limits<NumericType>::max();
-      for (const auto &[index, distance] : *nearest) {
+      // the KD tree of ViennaCore 2.4 and later returns squared distances
+      for (const auto &[index, distanceSquared] : *nearest) {
+        const auto distance = std::sqrt(distanceSquared);
         if (index != i &&
             distance > std::numeric_limits<NumericType>::epsilon()) {
           nearestDistance = std::min(nearestDistance, distance);

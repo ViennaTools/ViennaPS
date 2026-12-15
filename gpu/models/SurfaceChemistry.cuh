@@ -12,7 +12,7 @@ extern "C" __constant__ viennaray::gpu::LaunchParams launchParams;
 
 namespace viennaps {
 
-// Device-side data for the generic chemical-deposition particles.
+// GPU-side data for the generic chemical-deposition particles.
 //
 // The sticking s(T) already travels per particle in launchParams.sticking, so
 // only the free-site exponent and the number of coverages are model specific.
@@ -57,22 +57,26 @@ struct SurfaceChemistryParamsGPU {
   float yieldOverrideA[maxYields][maxMaterials] = {};
   float yieldOverrideEth[maxYields][maxMaterials] = {};
 
-  // TEST (LS_IONNORM, GPU, 2026-10-31): index of the first of three element
-  // data arrays (x, y, z) that hold the averaged element normals after the
-  // coverages, -1 if the ion takes the facet normal
+  // index of the first of three element data arrays (x, y, z) that hold the
+  // averaged element normals (LS_IONNORM) after the coverages, -1 if the ion
+  // takes the facet normal
   int ionNormalOffset = -1;
 
-  // TEST (GPU, 2026-10-31): the coverages that block each neutral, one bit per
-  // coverage, from GasSpecies::stickingBlockers; 0 takes every coverage on the
-  // particle's sticking site, as the CPU particle does without a blocker list
+  // the coverages that block each neutral, one bit per coverage, from
+  // GasSpecies::stickingBlockers. 0 takes every coverage on the particle's
+  // sticking site, as the CPU particle does without a blocker list
   int blockerMask[maxParticles] = {};
+
+  // angular law of each yield channel (IonYield::angularLaw), placed last so
+  // that the offsets of the fields above stay the same
+  int yieldLaw[maxYields] = {};
 };
 
-// The host and the device each carry their own copy of this struct, and a
-// difference between them is silent: the device reads the right bytes at the
-// wrong offsets, so a coverage's site index becomes garbage and the chemistry
-// quietly changes. Both copies assert the same shape, so editing one without
-// the other fails the build instead.
+// Host code and GPU code each carry their own copy of this struct, and a
+// difference between them goes unnoticed at run time. The bytes the host
+// writes are then read on the GPU at the wrong offsets, so a coverage's site
+// index becomes garbage and the chemistry quietly changes. Both copies assert
+// the same shape, so editing one without the other fails the build instead.
 static_assert(SurfaceChemistryParamsGPU::maxParticles == 16 &&
                   SurfaceChemistryParamsGPU::maxCoverages == 16 &&
                   SurfaceChemistryParamsGPU::maxMaterials == 8 &&
@@ -95,8 +99,8 @@ chemicalFreeSiteFraction(const void *sbtData, const unsigned primID) {
           launchParams.customData);
 
   const int site = params->stickingSite[launchParams.particleIdx];
-  // TEST (GPU, 2026-10-31): the blocking coverages of the mechanism when it
-  // names them (F is blocked by SiO alone), as on the CPU
+  // the blocking coverages of the mechanism where it names them (F is
+  // blocked by SiO alone), as on the CPU
   const int mask = params->blockerMask[launchParams.particleIdx];
   float occupied = 0.f;
   for (int i = 0; i < params->numCoverages; ++i)
@@ -175,10 +179,10 @@ chemicalIonInit(viennaray::gpu::PerRayData *prd) {
   viennaps::gpu::impl::initNormalDistEnergy(prd, p->meanEnergy, p->sigmaEnergy);
 }
 
-// TEST (LS_IONNORM, GPU, 2026-10-31): the averaged element normal, stored
-// after the coverages in the element data by GPUTriangleEngine, when the ion
-// arrives from outside the averaged surface; false (facet normal) otherwise
-// or if unset. The same rule as impl::ChemicalIon::averagedNormal on the CPU.
+// The averaged element normal (LS_IONNORM), stored after the coverages in the
+// element data by GPUTriangleEngine, when the ion arrives from outside the
+// averaged surface, and false (facet normal) otherwise or if unset. The same
+// rule as impl::ChemicalIon::averagedNormal on the CPU.
 __forceinline__ __device__ bool
 chemicalAveragedNormal(const void *sbtData, const unsigned primID,
                        const viennacore::Vec3Df &dir, viennacore::Vec3Df &n) {
@@ -207,7 +211,7 @@ chemicalIonCollision(const void *sbtData, viennaray::gpu::PerRayData *prd) {
     const int legacyId = launchParams.materialMap[consecutiveId];
 
     auto geomNormal = viennaray::gpu::getNormal(sbtData, prd->primIDs[i]);
-    // TEST (LS_IONNORM, GPU): the averaged normal for the incidence angle
+    // the averaged normal (LS_IONNORM) for the incidence angle
     chemicalAveragedNormal(sbtData, prd->primIDs[i], prd->dir, geomNormal);
     const float cosTheta =
         __saturatef(-viennacore::DotProduct(prd->dir, geomNormal));
@@ -225,7 +229,19 @@ chemicalIonCollision(const void *sbtData, viennaray::gpu::PerRayData *prd) {
         }
 
       float f;
-      if (p->yieldEnhanced[c]) {
+      if (p->yieldLaw[c] == 1 && p->yieldEnhanced[c]) {
+        // Guo and Sawin 2009, Table II (IonYield::angularLaw)
+        const float t = angle * 180.f / M_PIf;
+        f = t <= 25.f ? 1.f
+                      : fmaxf((90.f - t) / 65.f - (t - 25.f) * (t - 90.f) / 5000.f,
+                              0.f);
+      } else if (p->yieldLaw[c] == 1) {
+        // Guo, Bai and Sawin 2009, Eq. (8) (IonYield::angularLaw)
+        const float c1 = cosTheta;
+        f = fmaxf(((((-81.70f * c1 + 224.03f) * c1 - 208.19f) * c1 + 67.569f) *
+                       c1 - 0.711f) * c1 - 0.0242f,
+                  0.f);
+      } else if (p->yieldEnhanced[c]) {
         f = cosTheta < 0.5f ? fmaxf(3.f - 6.f * angle / M_PIf, 0.f) : 1.f;
       } else {
         f = fmaxf((1.f + p->yieldB[c] * (1.f - cosTheta * cosTheta)) * cosTheta,
@@ -245,8 +261,8 @@ __forceinline__ __device__ void
 chemicalIonReflection(const void *sbtData, viennaray::gpu::PerRayData *prd) {
   const auto *p = chemicalParams();
   const auto geomNormal = viennaray::gpu::getNormal(sbtData, prd->primID);
-  // TEST (LS_IONNORM, GPU): incidence angle and reflection about the averaged
-  // normal when the ion arrives from outside the averaged surface
+  // incidence angle and reflection about the averaged normal (LS_IONNORM)
+  // when the ion arrives from outside the averaged surface
   auto n = geomNormal;
   const bool averaged =
       chemicalAveragedNormal(sbtData, prd->primID, prd->dir, n);
@@ -268,8 +284,9 @@ chemicalIonReflection(const void *sbtData, viennaray::gpu::PerRayData *prd) {
     prd->rayWeight -= prd->rayWeight * sticking;
     viennaray::gpu::conedCosineReflection(prd, n,
                                           M_PI_2f - fminf(angle, p->minAngle));
-    // TEST (LS_IONNORM, GPU): a direction off the averaged surface that points
-    // into the struck facet cannot leave it, and the ion stops there
+    // with the averaged normal (LS_IONNORM), a direction off the averaged
+    // surface that points into the struck facet cannot leave it, and the ion
+    // stops there
     if (averaged && viennacore::DotProduct(prd->dir, geomNormal) <= 0.f)
       prd->rayWeight = 0.f;
   } else {

@@ -417,6 +417,10 @@ public:
 
   [[nodiscard]] auto &getCellSet() const { return cellSet_; }
 
+  // Sets the Cell-Set of the domain, e.g. the cells of a model that runs on
+  // cells (VoxelPMCModel).
+  void setCellSet(csDomainType cellSet) { cellSet_ = cellSet; }
+
   // Returns the underlying HRLE grid of the top Level-Set in the domain.
   [[nodiscard]] auto &getGrid() const { return setup_.grid(); }
 

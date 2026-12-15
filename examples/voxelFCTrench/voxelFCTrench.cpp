@@ -3,9 +3,9 @@
 // geometry.
 //
 // Both arms read reactions/c2f6_sio2.mechanism.json for the geometry, the etch
-// time and the rate; the PMC's own copy of Table I is in psVoxelPMC.hpp, and
-// the three features that file cannot express -- lambda([P]), Eq. (4), and the
-// bulk/top-layer distinction -- are named in its header.
+// time and the rate. The PMC's own copy of Table I is in psVoxelPMC.hpp, and
+// the three features that file cannot express (lambda([P]), Eq. (4), and the
+// bulk/top-layer distinction) are named in its header.
 //
 // WHY A SEPARATE HARNESS. The shared surfaceChemistry example builds its
 // substrate as Material::Si, and this mechanism gates every passivation step
@@ -18,12 +18,12 @@
 //   FCT_W, FCT_MASK   opening and mask height in nm
 //   FCT_LSONLY / FCT_PMCONLY
 //   FCT_SCALE   multiply every PMC probability by k and divide its time by k.
-//               The trajectory is invariant under this -- the coverages, the
-//               polymer thickness and the profile at a given depth are all
-//               unchanged, only the clock moves -- so it buys wall time at the
-//               cost of sqrt(k) more shot noise per unit depth. The level set
-//               is cheap and always runs unscaled, so the two arms still meet
-//               at the same depth.
+//               The trajectory is invariant under this, in that the
+//               coverages, the polymer thickness and the profile at a given
+//               depth are all unchanged and only the time axis is rescaled.
+//               The scaling saves wall time at the cost of sqrt(k) more shot
+//               noise per unit depth. The level set is cheap and always runs
+//               unscaled, so the two arms still meet at the same depth.
 #include <models/psChemicalMechanismIO.hpp>
 #include <models/psSurfaceChemistry.hpp>
 #include <models/psVoxelPMC.hpp>
@@ -54,9 +54,9 @@ using T = double; constexpr int D = 2;
 static T DX = 0.5;
 static T W = 40.0, MASKH = 30.0;
 // From flat ground, taper needs far more etch than is affordable before the
-// feature is deep enough for the sidewalls to matter at all -- 2.9 nm into a
-// 40 nm opening is flat ground. Start deep instead, and watch what the etch
-// does to the profile it inherits.
+// feature is deep enough for the sidewalls to matter at all, and 2.9 nm into
+// a 40 nm opening is still flat ground. Start deep instead, and watch what
+// the etch does to the profile it inherits.
 static T DEPTH = 0.0;            // initial trench depth, nm
 static T TAPER = 0.0;            // initial sidewall taper, degrees
 // Substrate to leave below the feature. In the paper the taper is an OUTCOME
@@ -189,7 +189,6 @@ int main(int argc, char **argv) {
 
     ps::VoxelPMC<T, D>::Parameters p;
     p.cosinePowerIon = 500;
-    ps::VoxelPMC<T, D> pmc(lat, fill, material, p);
     typename ps::VoxelPMC<T, D>::FCParameters f;
     if (const char *e = std::getenv("FC_RANGE")) f.rangePerEv = std::atof(e);
     if (const char *e = std::getenv("FC_NRANGE")) f.neutralRange = std::atof(e);
@@ -198,8 +197,10 @@ int main(int argc, char **argv) {
     f.kAct *= scale; f.pFPoly *= scale; f.pSputterP *= scale;
     f.pPolyWafer *= scale; f.pPassivate *= scale; f.pChemSputter *= scale;
     f.pDissociate *= scale; f.pFluor1 *= scale; f.pFluor2 *= scale;
-    pmc.setSeed(SEED);
-    pmc.setFluorocarbon(true, f);
+    p.seed = SEED;
+    p.chemistry = ps::VoxelPMC<T, D>::Chemistry::Fluorocarbon;
+    p.Fluorocarbon = f;
+    ps::VoxelPMC<T, D> pmc(lat, fill, material, p);
 
     auto dump = [&](const std::string &name) {
       auto &ff = *cells->getFillingFractions();
@@ -224,10 +225,10 @@ int main(int argc, char **argv) {
       pmc.step(time / scale / steps);
     dump("fct_pmc_final.vtu");
     std::cout << "    polymer " << pmc.polymerMonolayers() << " ML,  Si events "
-              << pmc.nOxEvents << " (ion " << pmc.nSiIon << " / F " << pmc.nSiF
-              << " / P-wafer " << pmc.nSiPolyWafer << ")\n"
-              << "    carbon in " << pmc.nPolyGrown << ", out "
-              << std::llround(pmc.polyAtomsRemoved) << ", held "
+              << pmc.statistics().nOxEvents << " (ion " << pmc.statistics().nSiIon << " / F " << pmc.statistics().nSiF
+              << " / P-wafer " << pmc.statistics().nSiPolyWafer << ")\n"
+              << "    carbon in " << pmc.statistics().nPolyGrown << ", out "
+              << std::llround(pmc.statistics().polyAtomsRemoved) << ", held "
               << std::llround(pmc.polymerCarbons()) << "\n";
   }
 }

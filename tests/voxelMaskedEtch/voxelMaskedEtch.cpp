@@ -2,17 +2,16 @@
 // through the SAME construction path the examples ship: MakeTrench, level
 // sets into a cell set with a material map, labels copied from the cell set.
 //
-// This is the regression for a day of failures that no unit test caught,
-// because every one of them lived in the seams the units cannot see:
+// It covers the seams between the parts, where unit tests do not reach:
 //
-//   - the example's init loop discarded the cell set's material labels, so
-//     the mask etched at the silicon rate (asserted: mask cells exist at t=0,
-//     and mask volume is static under an etch that moves the floor);
-//   - the gas cover stopped below the mask top, so the slot's gas column had
-//     no cells (asserted: the floor actually etches);
-//   - a material-blind advance drained the mask foot through the gas wildcard
-//     (asserted: mask volume static to a tight tolerance);
-//   - fills below one half kept solid labels, matter floated in gas
+//   - if an init loop discards the cell set's material labels, the mask
+//     etches at the silicon rate (asserted: mask cells exist at t=0, and mask
+//     volume is static under an etch that moves the floor);
+//   - if the gas cover stops below the mask top, the slot's gas column has no
+//     cells (asserted: the floor actually etches);
+//   - if the advance is material-blind, it drains the mask foot through the
+//     gas wildcard (asserted: mask volume static to a tight tolerance);
+//   - if fills below one half keep solid labels, matter floats in gas
 //     (asserted: the 0.5 labelling rule, and no unanchored partial cell).
 //
 // Runs with BOTH traversal engines: the physics may not depend on how a ray
@@ -51,7 +50,7 @@ void check(const std::string &name, bool ok, const std::string &detail = "") {
     ++failures;
 }
 
-void run(cs::TraversalEngine engine, const std::string &label) {
+void run(viennaray::TraversalEngine engine, const std::string &label) {
   const T GD = 1.0, W = 10., maskH = 8., depth = 6.;
   auto dom = ps::SmartPointer<ps::Domain<T, D>>::New(GD, T(4) * W, T(4) * W);
   // flat substrate; the slot in the mask is the only opening
@@ -105,9 +104,9 @@ void run(cs::TraversalEngine engine, const std::string &label) {
 
   const auto &labels = vox.materials();
 
-  // The mask is static. Not approximately: the physical sputter dose at these
-  // energies is a fraction of a percent, and anything beyond that is the
-  // advance leaking mask matter -- the bug this test exists to catch.
+  // The mask is static to within the physical sputter dose at these
+  // energies, which is a fraction of a percent. Anything beyond that is the
+  // advance leaking mask matter, which is the bug this test exists to catch.
   T maskVol1 = 0;
   for (size_t c = 0; c < fill.size(); ++c)
     if (labels[c] == static_cast<int>(ps::Material::Mask))
@@ -133,9 +132,9 @@ void run(cs::TraversalEngine engine, const std::string &label) {
   check(label + ": the floor etched at least two cells", floorZ < -T(2),
         "floor z = " + std::to_string(floorZ));
 
-  // The labelling rule: fill >= 0.5 is material, below is gas. And the
-  // anchoring invariant: no partial cell fuller than every neighbour --
-  // matter must not float.
+  // The labelling rule is that fill >= 0.5 is material and below is gas. The
+  // anchoring invariant is that no partial cell is fuller than every
+  // neighbour, since matter must not float.
   int badLabel = 0, floating = 0;
   size_t total = 1;
   for (int d = 0; d < D; ++d)
@@ -179,8 +178,8 @@ int main() {
   ps::units::Length::setUnit("nm");
   ps::units::Time::setUnit("s");
 
-  run(cs::TraversalEngine::GridDDA, "DDA");
-  run(cs::TraversalEngine::EmbreeBVH, "BVH");
+  run(viennaray::TraversalEngine::GridDDA, "DDA");
+  run(viennaray::TraversalEngine::EmbreeBVH, "BVH");
 
   std::cout << "\n";
   if (failures) {

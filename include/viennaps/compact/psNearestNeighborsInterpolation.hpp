@@ -124,7 +124,9 @@ public:
     NumericType minDistance = std::numeric_limits<NumericType>::infinity();
 
     for (int j = 0; j < numberOfNeighbors; ++j) {
-      auto [nearestIndex, distance] = neighbors.at(j);
+      // the KD tree of ViennaCore 2.4 and later returns squared distances
+      auto [nearestIndex, distanceSquared] = neighbors.at(j);
+      const auto distance = std::sqrt(distanceSquared);
 
       minDistance = std::min({distance, minDistance});
 

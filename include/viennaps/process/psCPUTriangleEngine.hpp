@@ -10,9 +10,9 @@
 
 #include <rayTraceTriangle.hpp>
 
-#include <cmath>    // TEST (LS_IONNORM)
-#include <cstdlib>  // TEST (LS_IONNORM)
-#include <iostream> // TEST (LS_IONNORM)
+#include <cmath>    // averaged ion normal (LS_IONNORM)
+#include <cstdlib>  // averaged ion normal (LS_IONNORM)
+#include <iostream> // averaged ion normal (LS_IONNORM)
 
 namespace viennaps {
 
@@ -135,6 +135,9 @@ public:
 
     rayTracer_.setGeometry(triangleMesh);
 
+    // the averaged normals of an earlier step or run are never reused; in 3D
+    // the CPU engine leaves the facet normals in place
+    ionnorm::averaged.clear();
     if constexpr (D == 2) {
       surfaceMesh_->nodes = std::move(triangleMesh.nodes);
       surfaceMesh_->triangles = std::move(triangleMesh.triangles);
@@ -143,10 +146,10 @@ public:
       surfaceMesh_->minimumExtent = triangleMesh.minimumExtent;
       surfaceMesh_->maximumExtent = triangleMesh.maximumExtent;
 
-      // TEST (LS_IONNORM): element normals averaged, area-weighted, over the
-      // elements within LS_IONNORM grid spacings, for the ion's incidence
-      // angle (the cell set's plane fit over ionNormR_ cells)
-      ionnorm::averaged.clear();
+      // With LS_IONNORM set, the element normals are averaged, area-weighted,
+      // over the elements within LS_IONNORM grid spacings for the ion's
+      // incidence angle (the counterpart of the cell set's plane fit over
+      // ionNormR_ cells)
       if (const char *e = std::getenv("LS_IONNORM"); e && std::atof(e) > 0) {
         const NumericType radius =
             std::atof(e) * context.domain->getGridDelta();
@@ -167,7 +170,7 @@ public:
 #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < numTris; ++i) {
           const auto close =
-              elementKdTree_->findNearestWithinRadius(centers[i], radius)
+              elementKdTree_->findNearestWithinRadius(centers[i], radius * radius) // the KD tree of ViennaCore 2.4 and later takes the squared radius
                   .value();
           std::array<double, 3> s{0., 0., 0.};
           double w = 0.;
@@ -412,9 +415,9 @@ private:
 
   KDTreeType elementKdTree_;
   MeshType surfaceMesh_;
-  bool ionnormAnnounced_ = false;  // TEST (LS_IONNORM)
-  unsigned long ionnormCalls_ = 0; // TEST (LS_IONNORM)
-  size_t ionnormElems_ = 0, ionnormTurned_ = 0; // TEST (LS_IONNORM)
+  bool ionnormAnnounced_ = false;  // averaged ion normal (LS_IONNORM)
+  unsigned long ionnormCalls_ = 0; // averaged ion normal (LS_IONNORM)
+  size_t ionnormElems_ = 0, ionnormTurned_ = 0; // averaged ion normal (LS_IONNORM)
 };
 
 } // namespace viennaps

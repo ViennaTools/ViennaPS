@@ -321,6 +321,7 @@ def install_viennaps(
     sanitize: bool = False,
     viennacs_dir: Path | None = None,
     viennaray_dir: Path | None = None,
+    viennacore_dir: Path | None = None,
 ):
     if not viennaps_dir.exists():
         sys.exit(f"ViennaPS directory not found: {viennaps_dir}")
@@ -361,6 +362,10 @@ def install_viennaps(
         if not (viennaray_dir / "CMakeLists.txt").exists():
             sys.exit(f"ViennaRay directory not valid: {viennaray_dir}")
         cmake_args.append(f"-DCPM_ViennaRay_SOURCE={str(viennaray_dir)}")
+    # and ViennaCore: the voxel builds use a local checkout (its KD-tree and
+    # Philox streams), which the GitHub version of the same number lacks
+    if viennacore_dir:
+        cmake_args.append(f"-DCPM_ViennaCore_SOURCE={str(viennacore_dir)}")
 
     if sanitize:
         cmake_args.append(
@@ -426,6 +431,11 @@ def main():
         help="Path to a local ViennaRay checkout (needed for the voxel GPU work).",
     )
     parser.add_argument(
+        "--viennacore-dir",
+        default=None,
+        help="Path to a local ViennaCore checkout (the one the voxel builds use), for the ViennaPS build.",
+    )
+    parser.add_argument(
         "--debug-build",
         action="store_true",
         help="Enable debug build.",
@@ -461,6 +471,11 @@ def main():
     viennals_dir = (
         Path(args.viennals_dir).expanduser().resolve() if args.viennals_dir else None
     )
+    viennacore_dir = (
+        Path(args.viennacore_dir).expanduser().resolve() if args.viennacore_dir else None
+    )
+    if viennacore_dir and not (viennacore_dir / "CMakeLists.txt").exists():
+        sys.exit(f"ViennaCore directory not valid: {viennacore_dir}")
 
     with tempfile.TemporaryDirectory(prefix="ViennaLS_branch_") as tmp:
         if args.viennals_branch:
@@ -497,6 +512,7 @@ def main():
             args.sanitize,
             Path(args.viennacs_dir) if args.viennacs_dir else None,
             Path(args.viennaray_dir) if args.viennaray_dir else None,
+            viennacore_dir,
         )
 
     # Final info

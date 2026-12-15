@@ -4,9 +4,10 @@ add_executable(${PROJECT_NAME} "${PROJECT_NAME}.cpp")
 target_link_libraries(${PROJECT_NAME} PRIVATE ViennaPS)
 
 # The mechanisms are the ones the surfaceChemistry example ships, so the test
-# runs the published format rather than a mechanism built in code -- which is
-# the whole claim: both arms read the same file. Compiled in rather than passed
-# as arguments, so the test is invoked bare like every other one here.
+# runs the published format and uses no mechanism built in code. That is the
+# whole claim, that both arms read the same file. The mechanism directory is
+# compiled in, so the test is invoked bare, without arguments, like every
+# other one here.
 target_compile_definitions(
   ${PROJECT_NAME}
   PRIVATE

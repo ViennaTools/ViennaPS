@@ -16,6 +16,7 @@
 #include "../materials/psMaterialMap.hpp"
 #include "../materials/psMaterialValueMap.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -122,6 +123,15 @@ template <typename NumericType> struct ChemicalMechanism {
     NumericType Eth = 0.;   // threshold energy, eV
     NumericType B = 0.;     // angular parameter of the sputtering form
     bool enhanced = false;  // true: the ion-enhanced angular form
+    // angular law (mechanism file: "angularLaw"). 0: the forms
+    // above (ion-enhanced 1 up to 60 deg, then linear to 0 at 90 deg;
+    // sputtering (1 + B sin^2) cos). 1 ("guo-sawin-2009"): ion-enhanced after
+    // Guo and Sawin, J. Vac. Sci. Technol. A 27, 1326 (2009), Table II, 1 below
+    // 25 deg and (90 - t)/65 - (t - 25)(t - 90)/5000 above (t in degrees);
+    // sputtering after Guo, Bai and Sawin, J. Vac. Sci. Technol. A 27, 388
+    // (2009), Eq. (8), -81.70 c^5 + 224.03 c^4 - 208.19 c^3 + 67.569 c^2 -
+    // 0.711 c - 0.0242 with c = cos(theta).
+    int angularLaw = 0;
     int gasIndex = 0;       // the gas species this channel writes into
     // per-material A and Eth, for selectivity to a mask or a stop layer
     MaterialValueMap<NumericType> materialA;
@@ -146,24 +156,24 @@ template <typename NumericType> struct ChemicalMechanism {
     ///
     /// The tracer's sticking is an ATTENUATION: it decides what fraction of
     /// arrivals is consumed. The rate laws then multiply the surviving flux by
-    /// their own s0. Those two must agree, or flux is created or destroyed --
-    /// a particle that sticks without reacting is lost, one that reacts
+    /// their own s0. Those two must agree, or flux is created or destroyed. A
+    /// particle that sticks without reacting is lost, and one that reacts
     /// without sticking was never removed from the beam.
     ///
     /// With ONE adsorption step they agree automatically: attenuation
     /// s0*free and rate s0*Gamma*free are the same expression, which is why
-    /// every lumped mechanism has been fine. A CHAIN breaks that. Four steps
+    /// a lumped mechanism needs no blocking set. A CHAIN breaks that. Four steps
     ///     F + *  -> SiF     F + SiF -> SiF2     F + SiF2 -> SiF3
     ///     F + SiF3 + Si -> SiF4
     /// consume a total of p*(free + SiF + SiF2 + SiF3) = p*(1 - SiO), yet the
-    /// descriptor can only carry ONE step -- so the tracer attenuates by one
+    /// descriptor can only carry one step, so the tracer attenuates by one
     /// step's rule while the surface reacts by all four.
     ///
     /// Stated the other way round: what attenuates the beam is everything the
     /// species can react with, so what does NOT is the blocking set. Naming it
     /// makes free = 1 - sum(blockers), which is 1 - theta_SiO here, and the
-    /// two sides agree again. Empty means the old behaviour: every coverage on
-    /// stickingSite blocks.
+    /// two sides agree again. An empty list makes every coverage on
+    /// stickingSite block.
     std::vector<int> stickingBlockers;
 
     // The sticking on a given material, taken from the adsorption step that
@@ -357,6 +367,11 @@ template <typename NumericType> struct ChemicalMechanism {
     ionYields.at(yieldIndex).materialA.set(material, A);
     ionYields.at(yieldIndex).materialEth.set(material, Eth);
     materialDependent = true;
+  }
+
+  // angular law of a yield channel, see IonYield::angularLaw
+  void setIonYieldAngularLaw(int yieldIndex, int law) {
+    ionYields.at(yieldIndex).angularLaw = law;
   }
 
   // The rate constant this reaction takes on a given material. Any of the
@@ -563,6 +578,7 @@ template <typename NumericType> struct ChemicalMechanism {
       // the system singular. Nothing produces it, so pin it to zero. This
       // happens whenever a per-material block switches every step that feeds a
       // species off, which is exactly how a chemistry is restricted.
+      std::vector<char> pinned(n, 0);
       for (size_t i = 0; i < n; ++i) {
         bool empty = std::abs(F[i]) < 1e-30;
         for (size_t c = 0; c < n && empty; ++c)
@@ -570,12 +586,21 @@ template <typename NumericType> struct ChemicalMechanism {
         if (empty) {
           J[i][i] = 1.;
           F[i] = theta[i]; // negated below, so the step is dx_i = -theta_i
+          pinned[i] = 1;
         }
       }
 
       // Backward Euler: (I/dt - J) dx = F, one step, then done.
+      // A PINNED ROW KEEPS ITS PIN. Subtracting 1/dt from it too would turn
+      // dx_i = -theta_i into dx_i = theta_i dt / (1 - dt), so for dt < 1 s a
+      // coverage no reaction touches on the point's material would grow by
+      // 1/(1 - dt) every step until the clamp at 1, instead of being set to
+      // zero. On a film with no chlorine or oxygen step on Polymer, Cl* would
+      // go to 1 beside O*, and their sum to 1.95.
       if (dt > NumericType(0)) {
-        for (size_t i = 0; i < n; ++i) J[i][i] -= NumericType(1) / dt;
+        for (size_t i = 0; i < n; ++i)
+          if (!pinned[i])
+            J[i][i] -= NumericType(1) / dt;
         for (size_t i = 0; i < n; ++i) F[i] = -F[i];
         if (denseSolve(J, F, dx))
           for (size_t i = 0; i < n; ++i)
@@ -656,12 +681,20 @@ template <typename NumericType> struct ChemicalMechanism {
     gamma.reserve(gas.size());
     for (const auto &g : gas)
       gamma.push_back(g.sourceFlux);
-    for (const auto &y : ionYields)
+    for (const auto &y : ionYields) {
+      // the angular factor at normal incidence: 1 for every form except the
+      // sputtering polynomial of angularLaw 1, whose coefficients sum to 0.9738
+      const NumericType f0 =
+          (y.angularLaw == 1 && !y.enhanced)
+              ? NumericType(-81.70 + 224.03 - 208.19 + 67.569 - 0.711 - 0.0242)
+              : NumericType(1);
       gamma[y.gasIndex] *=
           y.materialA.get(material) *
           std::max(std::sqrt(ionSource.meanEnergy) -
                        std::sqrt(y.materialEth.get(material)),
-                   NumericType(0.));
+                   NumericType(0.)) *
+          f0;
+    }
     return gamma;
   }
 
@@ -783,8 +816,8 @@ public:
   /// what supplies the in-between, and a cell method does not need it because
   /// the film is cells and the shielding is geometric.
   ///
-  /// [P] is measured by whatever owns the geometry -- the distance between two
-  /// level sets, or the filling fractions summed along the normal -- so it is
+  /// [P] is measured by whatever owns the geometry (the distance between two
+  /// level sets, or the filling fractions summed along the normal), so it is
   /// supplied as a callback on the surface point's coordinate. Unset, lambda
   /// is 1 everywhere and nothing changes.
   void setFilmThickness(std::function<NumericType(const Vec3D<NumericType> &)> f,
@@ -799,9 +832,9 @@ public:
 
   /// The film as a THICKNESS, not as a material.
   ///
-  /// A continuum surface can carry a fluorocarbon film as a real layer -- the
-  /// LaMagna model in psFluorocarbonEtching.hpp does, with a dimensionless
-  /// deposition-to-removal ratio deciding whether a point grows or etches, and
+  /// A continuum surface can carry a fluorocarbon film as a real layer. The
+  /// LaMagna model in psFluorocarbonEtching.hpp does so, with a dimensionless
+  /// deposition-to-removal ratio setting whether a point grows or etches, and
   /// no thickness anywhere. That works because its film always has a removal
   /// term that can beat deposition where the ions land.
   ///
@@ -812,8 +845,8 @@ public:
   /// runs away on the sidewalls, where no ion reaches, and seals the opening
   /// in 21 s.
   ///
-  /// So [P] is carried explicitly, solved at each surface point from that
-  /// point's own fluxes -- exactly the balance the paper's equipment-scale
+  /// So [P] is carried explicitly and solved at each surface point from that
+  /// point's own fluxes, using exactly the balance the paper's equipment-scale
   /// model solves:
   ///
   ///     growth = top-layer sinks + bulk sink * [P] + lambda([P]) * regulated
@@ -944,7 +977,7 @@ public:
   /// the coverage solve saw it on the last update: gamma = normalisedFlux *
   /// sourceFlux, the same product fed to the rate law. Snapshotted so the
   /// continuum's flux field along a feature can be compared against the PMC's
-  /// per-cell arrival tallies on identical frozen geometry -- a direct
+  /// per-cell arrival tallies on identical frozen geometry. That is a direct
   /// transport comparison, with no coverage, yield or removal in the way.
   mutable std::vector<std::string> fluxLabels;
   mutable std::vector<std::vector<NumericType>> fluxSnapshot;
@@ -969,9 +1002,9 @@ public:
   bool transient_ = false;
   void setTransientCoverages(bool on) { transient_ = on; }
   /// SURFACE RENEWAL. The mechanism's coverage balance has no term for the
-  /// front replacing covered sites with fresh, unreacted solid as it recedes:
-  /// its steady state is A/(A+S), and on a thermal blanket that is 0.8077
-  /// against a frozen cell model's 0.8042 -- they agree only while nothing
+  /// front replacing covered sites with fresh, unreacted solid as it recedes.
+  /// Its steady state is A/(A+S), and on a thermal blanket that is 0.8077
+  /// against a frozen cell model's 0.8042. The two agree only while nothing
   /// moves. A receding front exposes one monolayer of new sites every
   /// lambda = sigma0/rho of depth, so every coverage is diluted at
   ///     R = v / lambda = sum_j (-solidAtoms_j) * rate_j / sigma0
@@ -984,6 +1017,32 @@ public:
   /// in calculateVelocities.
   bool tally_ = true;
   void setDiagnosticTally(bool on) override { tally_ = on; }
+
+  /// PER-MATERIAL VELOCITIES. The level set receives one velocity per surface
+  /// point, and the default velocity field returns it whatever material the
+  /// level set queries. When an advection step consumes a thin top layer (a
+  /// deposited film), ViennaLS snaps to the layer below and queries THAT
+  /// material's velocity for the rest of the step (lsAdvect.hpp, terminal
+  /// sub-case). With one velocity per point that query returns the film's
+  /// again, and a film that forms and is sputtered in alternate steps cuts
+  /// into the mask beneath at its own sputtering rate (mask tops -28 nm,
+  /// 0.44 nm/s against 0.46 nm/s estimated). For a mechanism with two or more
+  /// solids the velocity of every material seen at the surface is therefore
+  /// tabulated at every point, from the point's own fluxes and coverages, and
+  /// MaterialVelocityField returns the one requested.
+  bool perMaterial_ = false;
+  std::vector<int> tableMaterials_;
+  std::vector<NumericType> velocityTable_; // point-major, one per material
+  NumericType velocityOf(unsigned long p, int material,
+                         NumericType fallback) const {
+    const size_t n = tableMaterials_.size();
+    if (!perMaterial_ || n == 0 || (p + 1) * n > velocityTable_.size())
+      return fallback;
+    for (size_t m = 0; m < n; ++m)
+      if (tableMaterials_[m] == material)
+        return velocityTable_[p * n + m];
+    return fallback;
+  }
 
   void updateCoverages(SmartPointer<PointData<NumericType>> fluxes,
                        const std::vector<NumericType> &materialIds) override {
@@ -1022,9 +1081,9 @@ public:
         // No lambda here, and it is not an omission: every reaction that feeds
         // or drains a regulated coverage is itself regulated, so a common
         // factor cancels out of the balance and the steady state is the same
-        // with or without it. It survives only in the VELOCITY, which is a
-        // rate rather than a ratio -- and that is the one place the surface
-        // point's coordinate is available to measure the film with.
+        // with or without it. It survives only in the velocity, which is a
+        // rate rather than a ratio, and the velocity is the one place where
+        // the surface point's coordinate is available to measure the film.
         // dt == 0 means "solve the steady state". A transient model must
         // therefore never be handed a zero step; the process strategy
         // predicts the first step (predictTimeStep) so that it is not.
@@ -1098,8 +1157,8 @@ public:
         fluxPtr[g] = fluxes->getScalarData(mech.gas[g].label);
 
     // Snapshot flux AND coordinates together for the transport comparison.
-    // OFF unless asked for: this is diagnostic, and the level set is the
-    // REFERENCE arm -- it must not carry anything on its default path.
+    // Off unless asked for, because this is diagnostic and the level set is
+    // the reference arm, which must not carry anything on its default path.
     const bool fluxDump = std::getenv("LS_FLUXDUMP") != nullptr;
     if (fluxDump) {
       fluxLabels.clear();
@@ -1142,14 +1201,14 @@ public:
     const double unitConversion =
         units::Time::convertSecond() / units::Length::convertNanometer();
 
-    // Sized ONCE, on one thread, before anyone enters the region. This used
-    // to be done lazily inside the omp for: every thread tested the size and
-    // called assign(), so threads concurrently freed and reallocated the same
-    // buffer. That is a heap race -- observed as "double free or corruption"
-    // and "free(): unaligned chunk in tcache" in about one run in six at 22
-    // threads, and never once single-threaded (0 in 30). It also lost updates
-    // on the += below, which is why the reported channel split wandered
-    // between identical reruns (14.6 / 15.3 / 9.9 %).
+    // Sized ONCE, on one thread, before any thread enters the region. Sized
+    // lazily inside the omp for instead, every thread would test the size and
+    // call assign(), so threads would free and reallocate the same buffer
+    // concurrently. That heap race shows as "double free or corruption" and
+    // "free(): unaligned chunk in tcache" in about one run in six at 22
+    // threads, and never single-threaded (0 in 30). It also loses updates on
+    // the += below, so the reported channel split wanders between identical
+    // reruns (14.6 / 15.3 / 9.9 %).
     if (channelRemoved.size() < mech.reactions.size())
       channelRemoved.assign(mech.reactions.size(), 0.0);
 
@@ -1158,14 +1217,42 @@ public:
     // scratch copy and evaluating the velocities that state implies, then
     // throwing both away (predictTimeStep). The channel split below is a
     // dt-WEIGHTED accumulation, and the prediction arrives with dt_ == 0, so
-    // the weight falls back to 1.0 -- larger than the SUM of every real step's
-    // dt (0.105 s over the 20 nm trench). Left untallied, the reported
-    // decomposition is dominated by a step that never happened.
+    // the weight falls back to 1.0, larger than the SUM of every real step's
+    // dt (0.105 s over a 20 nm trench). Tallied, it would dominate the
+    // reported decomposition with a step that never happens.
     //
     // The strategy says so explicitly rather than this being inferred from
     // dt_: in LS_STEADY mode every real step also carries dt_ == 0, so there
     // is no reading of the state that separates the two.
     const bool predicting = !tally_;
+
+    // PER-MATERIAL VELOCITIES (see velocityOf): every material seen at the
+    // surface so far, with its rate constants
+    perMaterial_ = mech.solids.size() >= 2 && film_.solidIndex < 0;
+    std::vector<std::vector<NumericType>> kTable;
+    if (perMaterial_) {
+      for (auto id : materialIds) {
+        const int key = static_cast<int>(id);
+        if (std::find(tableMaterials_.begin(), tableMaterials_.end(), key) ==
+            tableMaterials_.end())
+          tableMaterials_.push_back(key);
+      }
+      for (int m : tableMaterials_)
+        kTable.push_back(mech.rateConstantsFor(MaterialMap::mapToMaterial(m)));
+      velocityTable_.assign(numPoints * tableMaterials_.size(), NumericType(0));
+    }
+    const size_t nTab = perMaterial_ ? tableMaterials_.size() : 0;
+    // the film: the solid a reaction deposits, on a Polymer layer of its own
+    int filmSolid = -1;
+    for (const auto &r : mech.reactions)
+      if (r.solidAtoms > 0) {
+        filmSolid = r.solidIndex;
+        break;
+      }
+    const Material filmMat(BuiltInMaterial::Polymer);
+    const int filmMatId = static_cast<int>(filmMat.legacyId());
+    const auto kFilm =
+        perMaterial_ ? mech.rateConstantsFor(filmMat) : std::vector<NumericType>{};
 
 #pragma omp parallel
     {
@@ -1200,6 +1287,89 @@ public:
           velocity[p] = v * unitConversion;
           if (filmField)
             filmField->at(p) = P;
+        } else if (perMaterial_ && filmSolid >= 0 && !thickness_) {
+          // A FILM GROWS ON A BARE POINT ONLY WHERE ITS NET RATE BUILDS IT.
+          // With the film as its own layer, a film that forms in one step and
+          // is sputtered in the next (mask tops, trench floor) leaves the
+          // layer boundary a little inside the material beneath on every
+          // cycle, and the re-distancing and clipping of the lower layers
+          // shave the mask at 0.46 nm/s, with or without per-material
+          // velocities. The film's deposition and sputtering are therefore
+          // taken together, as on the film itself, and on any other material
+          // added only where they build film. The film sputtering yield must
+          // be declared on every material, so that its flux reaches the bare
+          // points too. The same point's fluxes and coverages under every
+          // material seen at the surface make up the table of velocityOf.
+          const auto free = mech.freeFractions(theta);
+          auto part = [&](const std::vector<NumericType> &kk, const Material mm,
+                          bool film) {
+            NumericType v = 0;
+            for (size_t j = 0; j < mech.reactions.size(); ++j) {
+              const auto &r = mech.reactions[j];
+              if (r.solidAtoms == 0 || (r.solidIndex == filmSolid) != film)
+                continue;
+              v += r.solidAtoms * mech.rate(r, kk[j], gamma, theta, free) /
+                   mech.densityOf(r.solidIndex, mm);
+            }
+            return v;
+          };
+          // THE DEPOSIT COVERS A FRACTION OF THE SURFACE. The film's
+          // deposition D and its sputtering S at full cover, apart. A deposit
+          // that stacks, with each arriving unit landing on the site it hits
+          // and an ion taking the top unit of a covered site, has a thickness
+          // per site distributed as (D/S)^n while D < S, so a fraction
+          // phi = D/S of the surface is covered and shielded, and above D = S
+          // it covers everything and grows as a layer at D - S. The substrate
+          // reacts on the rest, 1 - phi. Without this, the substrate under a
+          // deposit sputtered faster than it grows would never be shielded,
+          // and the substrate under a growing film would go on etching. The
+          // cell set, whose film cells shield what they cover, would then etch
+          // a blanket under a chlorine mechanism with oxygen 12-14 % slower
+          // than this level set.
+          NumericType filmDep = 0, filmSput = 0;
+          for (size_t j = 0; j < mech.reactions.size(); ++j) {
+            const auto &r = mech.reactions[j];
+            if (r.solidAtoms == 0 || r.solidIndex != filmSolid)
+              continue;
+            const NumericType v = r.solidAtoms *
+                                  mech.rate(r, kFilm[j], gamma, theta, free) /
+                                  mech.densityOf(r.solidIndex, filmMat);
+            (v > 0 ? filmDep : filmSput) += std::abs(v);
+          }
+          const NumericType filmNet = filmDep - filmSput;
+          const NumericType phi =
+              filmSput > NumericType(0)
+                  ? std::min(NumericType(1), filmDep / filmSput)
+                  : (filmDep > NumericType(0) ? NumericType(1) : NumericType(0));
+          velocity[p] = 0;
+          for (size_t m = 0; m < nTab; ++m) {
+            const Material mm = MaterialMap::mapToMaterial(tableMaterials_[m]);
+            NumericType v = tableMaterials_[m] == filmMatId
+                                ? part(kTable[m], mm, false)
+                                : (1 - phi) * part(kTable[m], mm, false);
+            v += tableMaterials_[m] == filmMatId ? filmNet
+                                                 : std::max(filmNet, NumericType(0));
+            velocityTable_[p * nTab + m] = v * unitConversion;
+            if (tableMaterials_[m] == static_cast<int>(materialIds[p]))
+              velocity[p] = v * unitConversion;
+          }
+          // the removal split as below; the film's own sputtering counts only
+          // on the film, where it removes film
+          if (!predicting) {
+            const double w = dt_ > NumericType(0) ? double(dt_) : 1.0;
+            const bool onFilm = static_cast<int>(materialIds[p]) == filmMatId;
+            for (size_t j = 0; j < mech.reactions.size(); ++j) {
+              const auto &r = mech.reactions[j];
+              if (r.solidAtoms >= 0 || (r.solidIndex == filmSolid && !onFilm))
+                continue;
+              // the substrate's channels act on its uncovered part only
+              const double cover =
+                  (r.solidIndex != filmSolid && !onFilm) ? double(1 - phi) : 1.0;
+              chanLocal[j] += w * cover * double(-r.solidAtoms) *
+                              double(mech.rate(r, kp[j], gamma, theta, free)) /
+                              double(mech.densityOf(r.solidIndex, mat));
+            }
+          }
         } else {
           velocity[p] =
               mech.growthRate(gamma,
@@ -1207,6 +1377,18 @@ public:
                                          : kp,
                               theta, mat) *
               unitConversion;
+          // the same point's fluxes and coverages under every other material
+          for (size_t m = 0; m < nTab; ++m)
+            velocityTable_[p * nTab + m] =
+                tableMaterials_[m] == static_cast<int>(materialIds[p])
+                    ? velocity[p]
+                    : mech.growthRate(
+                          gamma,
+                          thickness_
+                              ? regulate(kTable[m], lambdaAt(coordinates[p]))
+                              : kTable[m],
+                          theta, MaterialMap::mapToMaterial(tableMaterials_[m])) *
+                          unitConversion;
           // per-reaction split of that same velocity, for comparison with the
           // cell method's per-channel removal counts
           if (!predicting) {
@@ -1246,6 +1428,33 @@ public:
       return std::nullopt;
     return d;
   }
+};
+
+/// The velocity of the material the level set requests at a point, from the
+/// table of ChemicalSurfaceModel::velocityOf, or the point's own velocity
+/// where nothing is tabulated, as in DefaultVelocityField.
+template <typename NumericType, int D>
+class MaterialVelocityField : public VelocityField<NumericType, D> {
+public:
+  explicit MaterialVelocityField(
+      SmartPointer<ChemicalSurfaceModel<NumericType, D>> model)
+      : model_(model) {}
+
+  NumericType getScalarVelocity(const Vec3D<NumericType> &, int material,
+                                const Vec3D<NumericType> &,
+                                unsigned long pointId) override {
+    return model_->velocityOf(pointId, material, velocities_->at(pointId));
+  }
+
+  void prepare(SmartPointer<Domain<NumericType, D>>,
+               SmartPointer<std::vector<NumericType>> velocities,
+               const NumericType) override {
+    velocities_ = velocities;
+  }
+
+private:
+  SmartPointer<ChemicalSurfaceModel<NumericType, D>> model_;
+  SmartPointer<std::vector<NumericType>> velocities_;
 };
 
 // Neutral gas species. Records the raw incident flux; its re-emission uses the
@@ -1325,11 +1534,11 @@ class ChemicalIon final
   const NumericType A_energy;
   const NumericType minEth; // stop the ion once it can drive nothing
   NumericType E = 0.;
-  // TEST (LS_IONNORM): per-thread counts, added to ionnorm:: when the copy
-  // used by a thread is destroyed
+  // per-thread counts of the averaged ion normal (LS_IONNORM), added to
+  // ionnorm:: when the copy used by a thread is destroyed
   unsigned long long nHits_ = 0, nFacet_ = 0, nStopped_ = 0;
 
-  // TEST (LS_IONNORM): the averaged element normal when the ion arrives from
+  // the averaged element normal (LS_IONNORM) when the ion arrives from
   // outside the averaged surface, false (facet normal) otherwise or if unset
   static bool averagedNormal(const Vec3D<NumericType> &rayDir,
                              const unsigned int primID,
@@ -1389,7 +1598,18 @@ public:
       const NumericType Eth = y.materialEth.get(material);
 
       NumericType f;
-      if (y.enhanced) {
+      if (y.angularLaw == 1 && y.enhanced) {
+        const NumericType t = angle * NumericType(180) / NumericType(M_PI);
+        f = t <= NumericType(25)
+                ? NumericType(1)
+                : std::max((90 - t) / 65 - (t - 25) * (t - 90) / 5000, NumericType(0));
+      } else if (y.angularLaw == 1) {
+        const NumericType c = cosTheta;
+        f = std::max(((((NumericType(-81.70) * c + NumericType(224.03)) * c -
+                        NumericType(208.19)) * c + NumericType(67.569)) * c -
+                      NumericType(0.711)) * c - NumericType(0.0242),
+                     NumericType(0));
+      } else if (y.enhanced) {
         f = cosTheta < 0.5 ? std::max(NumericType(3.) - NumericType(6.) * angle /
                                                             NumericType(M_PI),
                                       NumericType(0.))
@@ -1438,8 +1658,9 @@ public:
     auto direction = viennaray::ReflectionConedCosine<NumericType, D>(
         rayDir, n, rngState,
         M_PI_2 - std::min(incAngle, NumericType(source.minAngle * M_PI / 180.)));
-    // TEST (LS_IONNORM): a direction off the averaged surface that points
-    // into the struck facet cannot leave it, and the ion stops there
+    // with the averaged normal (LS_IONNORM), a direction off the averaged
+    // surface that points into the struck facet cannot leave it, and the ion
+    // stops there
     if (averaged && DotProduct(direction, geomNormal) <= 0) {
       ++nStopped_;
       return VIENNARAY_PARTICLE_STOP;
@@ -1466,8 +1687,8 @@ public:
 
 } // namespace impl
 
-// Device-side data for the particles. Mirrors the definition in
-// gpu/models/SurfaceChemistry.cuh; the layouts must agree.
+// GPU-side data for the particles. Mirrors the definition in
+// gpu/models/SurfaceChemistry.cuh, and the layouts must agree.
 struct SurfaceChemistryParamsGPU {
   static constexpr int maxParticles = 16; // a published mechanism
                                           // can adsorb a dozen species
@@ -1506,22 +1727,26 @@ struct SurfaceChemistryParamsGPU {
   float yieldOverrideA[maxYields][maxMaterials] = {};
   float yieldOverrideEth[maxYields][maxMaterials] = {};
 
-  // TEST (LS_IONNORM, GPU, 2026-10-31): index of the first of three element
-  // data arrays (x, y, z) that hold the averaged element normals after the
-  // coverages, -1 if the ion takes the facet normal
+  // index of the first of three element data arrays (x, y, z) that hold the
+  // averaged element normals (LS_IONNORM) after the coverages, -1 if the ion
+  // takes the facet normal
   int ionNormalOffset = -1;
 
-  // TEST (GPU, 2026-10-31): the coverages that block each neutral, one bit per
-  // coverage, from GasSpecies::stickingBlockers; 0 takes every coverage on the
-  // particle's sticking site, as the CPU particle does without a blocker list
+  // the coverages that block each neutral, one bit per coverage, from
+  // GasSpecies::stickingBlockers. 0 takes every coverage on the particle's
+  // sticking site, as the CPU particle does without a blocker list
   int blockerMask[maxParticles] = {};
+
+  // angular law of each yield channel (IonYield::angularLaw), placed last so
+  // that the offsets of the fields above stay the same
+  int yieldLaw[maxYields] = {};
 };
 
-// The host and the device each carry their own copy of this struct, and a
-// difference between them is silent: the device reads the right bytes at the
-// wrong offsets, so a coverage's site index becomes garbage and the chemistry
-// quietly changes. Both copies assert the same shape, so editing one without
-// the other fails the build instead.
+// Host code and GPU code each carry their own copy of this struct, and a
+// difference between them goes unnoticed at run time. The bytes the host
+// writes are then read on the GPU at the wrong offsets, so a coverage's site
+// index becomes garbage and the chemistry quietly changes. Both copies assert
+// the same shape, so editing one without the other fails the build instead.
 static_assert(SurfaceChemistryParamsGPU::maxParticles == 16 &&
                   SurfaceChemistryParamsGPU::maxCoverages == 16 &&
                   SurfaceChemistryParamsGPU::maxMaterials == 8 &&
@@ -1532,7 +1757,7 @@ static_assert(SurfaceChemistryParamsGPU::maxParticles == 16 &&
 #ifdef VIENNACORE_COMPILE_GPU
 namespace gpu {
 /// The same mechanism, traced on the GPU. The coverage solve stays on the CPU
-/// in ChemicalSurfaceModel; only the transport moves to the device, so the
+/// in ChemicalSurfaceModel and only the transport moves to the GPU, so the
 /// chemistry is shared bit for bit with the CPU model.
 template <typename NumericType, int D>
 class SurfaceChemistry : public ProcessModelGPU<NumericType, D> {
@@ -1544,8 +1769,8 @@ public:
       : mech_(m) {
     const int nCov = static_cast<int>(mech_.coverageNames.size());
     deviceParams_.numCoverages = nCov;
-    // TEST (LS_IONNORM, GPU, 2026-10-31): the averaged element normals follow
-    // the coverages in the element data (GPUTriangleEngine)
+    // with LS_IONNORM set, the averaged element normals follow the coverages
+    // in the element data (GPUTriangleEngine)
     if (const char *e = std::getenv("LS_IONNORM"); e && std::atof(e) > 0)
       deviceParams_.ionNormalOffset = nCov;
     if (nCov > SurfaceChemistryParamsGPU::maxCoverages)
@@ -1570,16 +1795,15 @@ public:
           .name = mech_.gas[g].label,
           .sticking = static_cast<NumericType>(mech_.stickingOf(int(g)))};
       particle.dataLabels.push_back(mech_.gas[g].label);
-      // TEST (LS_ION_RAYS, 2026-10-31): LS_NEUTRAL_RAYS times the rays per
-      // point for the neutrals.
+      // LS_NEUTRAL_RAYS times the rays per point for the neutrals.
       if (const char *e = std::getenv("LS_NEUTRAL_RAYS"))
         particle.raysFactor = static_cast<unsigned>(std::max(1, std::atoi(e)));
 
       deviceParams_.freeSiteExponent[p] =
           mech_.gas[g].stickingFreeSiteExponent;
       deviceParams_.stickingSite[p] = mech_.gas[g].stickingSite;
-      // TEST (GPU, 2026-10-31): the blocking coverages named by the mechanism,
-      // as impl::ChemicalParticle uses them for the re-emission on the CPU
+      // the blocking coverages named by the mechanism, as impl::ChemicalParticle
+      // uses them for the re-emission on the CPU
       {
         int mask = 0;
         for (const int i : mech_.gas[g].stickingBlockers)
@@ -1638,8 +1862,8 @@ public:
       ion.name = "ChemicalIon";
       ion.sticking = 0.f;
       ion.cosineExponent = static_cast<NumericType>(src.exponent);
-      // TEST (LS_ION_RAYS, 2026-10-31): LS_ION_RAYS times the rays per point
-      // for the ion, which carries most of the removal at the bottom corner.
+      // LS_ION_RAYS times the rays per point for the ion, which carries most
+      // of the removal at the bottom corner.
       if (const char *e = std::getenv("LS_ION_RAYS"))
         ion.raysFactor = static_cast<unsigned>(std::max(1, std::atoi(e)));
 
@@ -1655,6 +1879,7 @@ public:
         deviceParams_.yieldEth[nYield] = static_cast<float>(y.Eth);
         deviceParams_.yieldB[nYield] = static_cast<float>(y.B);
         deviceParams_.yieldEnhanced[nYield] = y.enhanced ? 1 : 0;
+        deviceParams_.yieldLaw[nYield] = y.angularLaw;
         minEth = std::min(minEth, y.Eth);
 
         int nOverride = 0;
@@ -1704,7 +1929,8 @@ public:
 
     auto surfModel =
         SmartPointer<impl::ChemicalSurfaceModel<NumericType, D>>::New(mech_);
-    auto velField = SmartPointer<DefaultVelocityField<NumericType, D>>::New();
+    auto velField =
+        SmartPointer<impl::MaterialVelocityField<NumericType, D>>::New(surfModel);
 
     this->setSurfaceModel(surfModel);
     this->setVelocityField(velField);
@@ -1785,6 +2011,8 @@ public:
     sm->setFilmThickness(std::move(thickness), alpha, gamma);
     sm->setRegulatorSolid(regulatorSolid);
     this->setSurfaceModel(sm);
+    this->setVelocityField(
+        SmartPointer<impl::MaterialVelocityField<NumericType, D>>::New(sm));
   }
 
   /// Carry the film as a per-point THICKNESS solved from the local fluxes,
@@ -1796,22 +2024,28 @@ public:
     auto sm = SmartPointer<impl::ChemicalSurfaceModel<NumericType, D>>::New(mech);
     sm->setFilmRegulation(r);
     this->setSurfaceModel(sm);
+    this->setVelocityField(
+        SmartPointer<impl::MaterialVelocityField<NumericType, D>>::New(sm));
   }
 
 #ifdef VIENNACORE_COMPILE_GPU
   SmartPointer<ProcessModelBase<NumericType, D>> getGPUModel() override {
     auto model = SmartPointer<gpu::SurfaceChemistry<NumericType, D>>::New(mech);
     model->setProcessName(this->getProcessName().value());
-    // TEST (GPU, 2026-10-31): the GPU model takes over this model's surface
-    // model. Its constructor builds a fresh one from the mechanism, which lost
-    // every setting made here (transient coverages, surface renewal, film
-    // regulation) and solved steady-state coverages where the CPU model
-    // integrates them in time; the flux snapshot of LS_FLUXDUMP lives there too.
+    // The GPU model takes over this model's surface model. Its constructor
+    // builds a fresh one from the mechanism, which would lose every setting
+    // made here (transient coverages, surface renewal, film regulation) and
+    // solve steady-state coverages where the CPU model integrates them in
+    // time. The flux snapshot of LS_FLUXDUMP lives in the surface model too.
     if (this->getSurfaceModel())
       model->setSurfaceModel(this->getSurfaceModel());
+    // and the velocity field that reads that surface model's per-material
+    // velocities (MaterialVelocityField)
+    if (this->getVelocityField())
+      model->setVelocityField(this->getVelocityField());
     // The advection callback too (voxelCompare's SNAP_NM snapshots): the flags
     // of the process are set from this model, so without it the flux strategy
-    // called a null callback.
+    // would call a null callback.
     if (this->getAdvectionCallback())
       model->setAdvectionCallback(this->getAdvectionCallback());
     return model;
@@ -1827,7 +2061,8 @@ private:
 
     auto surfModel =
         SmartPointer<impl::ChemicalSurfaceModel<NumericType, D>>::New(mech);
-    auto velField = SmartPointer<DefaultVelocityField<NumericType, D>>::New();
+    auto velField =
+        SmartPointer<impl::MaterialVelocityField<NumericType, D>>::New(surfModel);
 
     this->setSurfaceModel(surfModel);
     this->setVelocityField(velField);

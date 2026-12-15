@@ -1,9 +1,9 @@
 // The binary-cell particle Monte Carlo against its own analytic rate.
 //
-// A BLANKET wafer, because a flat surface has an absolute answer: the
+// A blanket wafer, because a flat surface has an absolute answer, the
 // continuum steady state of the same reaction network. Nothing here is fitted
-// to it -- the site states are flipped by arriving particles and by thermal
-// firings, and theta is only ever COUNTED. If the etch rate lands on the
+// to it. The site states are flipped by arriving particles and by thermal
+// firings, and theta is only ever counted. If the etch rate lands on the
 // analytic value, the mapping is right.
 #include <geometries/psMakePlane.hpp>
 #include <geometries/psMakeTrench.hpp>
@@ -11,7 +11,7 @@
 #include <psDomain.hpp>
 
 #include <csDenseCellSet.hpp>
-#include <csGridTraversal.hpp>
+#include <csLatticeMap.hpp>
 #include <lsMakeGeometry.hpp>
 
 #include <cmath>
@@ -82,8 +82,8 @@ int main() {
       fill[c] = material[c] == (int)ps::Material::GAS ? T(0) : T(1);
     }
 
+    p.seed = 7;
     PMC pmc(lat, fill, material, p);
-    pmc.setSeed(7);
 
     const T target = 10.0;          // nm of etch
     const T time = target / std::abs(ER);
@@ -98,12 +98,12 @@ int main() {
     const auto th = pmc.coverages();
     const T secs = time;
     std::cout << std::setprecision(0)
-              << "    events: adsF " << pmc.nAdsF << "  clearF " << pmc.nClearF
-              << "  thermF " << pmc.nThermF << "  ions " << pmc.nIons
-              << " (on F " << pmc.nIonsOnF << ")  removed "
+              << "    events: adsF " << pmc.statistics().nAdsF << "  clearF " << pmc.statistics().nClearF
+              << "  ions " << pmc.statistics().nIons
+              << " (on F " << pmc.statistics().nIonsOnF << ")  removed "
               << pmc.removedCells() << "\n"
-              << "    per second: adsF " << pmc.nAdsF / secs
-              << "   clearF+thermF " << (pmc.nClearF + pmc.nThermF) / secs
+              << "    per second: adsF " << pmc.statistics().nAdsF / secs
+              << "   clearF " << pmc.statistics().nClearF / secs
               << "\n";
 
     std::cout << "dx = " << std::setprecision(1) << dx << " nm"
@@ -180,8 +180,8 @@ int main() {
       std::cout << "    wrote " << name << "\n";
     };
 
+    p.seed = 7;
     PMC pmc(lat, fill, material, p);
-    pmc.setSeed(7);
     dump(pmc.states(), "pmc_trench_initial.vtu");
 
     const T time = 10.0 / std::abs(ER);

@@ -219,39 +219,29 @@ __direct_callable__TEOSPECVDIonReflection(const void *sbtData,
 }
 
 //
-// --- binary-cell PMC (psVoxelPMC on the GPU)
+// --- the cell set's batches on the GPU (psVoxelPMC)
 //
 
 extern "C" __device__ void
-__direct_callable__pmcNeutralInit(const void *, viennaray::gpu::PerRayData *prd) {
-  pmcNeutralInit(prd);
-}
-
-extern "C" __device__ void
-__direct_callable__pmcNeutralCollision(const void *sbtData,
-                                       viennaray::gpu::PerRayData *prd) {
-  pmcNeutralCollision(sbtData, prd);
-}
-
-extern "C" __device__ void
-__direct_callable__pmcNeutralReflection(const void *sbtData,
+__direct_callable__pmcbNeutralCollision(const void *sbtData,
                                         viennaray::gpu::PerRayData *prd) {
-  pmcNeutralReflection(sbtData, prd);
+  pmcbNeutralCollision(sbtData, prd);
 }
 
 extern "C" __device__ void
-__direct_callable__pmcIonInit(const void *, viennaray::gpu::PerRayData *prd) {
-  pmcIonInit(prd);
-}
-
-extern "C" __device__ void
-__direct_callable__pmcIonCollision(const void *sbtData,
+__direct_callable__pmcbNeutralInit(const void *sbtData,
                                    viennaray::gpu::PerRayData *prd) {
-  pmcIonCollision(sbtData, prd);
+  pmcbNeutralInit(sbtData, prd);
 }
 
 extern "C" __device__ void
-__direct_callable__pmcIonReflection(const void *sbtData,
+__direct_callable__pmcbIonCollision(const void *sbtData,
                                     viennaray::gpu::PerRayData *prd) {
-  pmcIonReflection(sbtData, prd);
+  pmcbIonCollision(sbtData, prd);
+}
+
+extern "C" __device__ void
+__direct_callable__pmcbIonInit(const void *sbtData,
+                               viennaray::gpu::PerRayData *prd) {
+  pmcbIonInit(sbtData, prd);
 }

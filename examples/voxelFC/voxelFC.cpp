@@ -3,11 +3,11 @@
 //
 // The paper's equipment-scale model regulates every wafer reaction with a
 // transfer coefficient, Eq. (5), lambda = 1/(1 + 0.6[P] + 0.1[P]^2), where [P]
-// is the polymer thickness in monolayers. Their feature-scale model does not
-// and says why: the polymer is a STACK OF CELLS, and a thicker stack shields
-// the wafer by being in the way. That is this arm, so no lambda appears
-// anywhere in the model -- the effective transfer coefficient is measured from
-// the run instead.
+// is the polymer thickness in monolayers. Their feature-scale model has no
+// such coefficient, and the authors explain why. The polymer is a stack of
+// cells, and a thicker stack shields the wafer by being in the way. That is
+// this arm, so no lambda appears anywhere in the model, and the effective
+// transfer coefficient is measured from the run instead.
 //
 //   ./voxelFC [bias_V] [seconds] [dx_nm] [seed]
 //
@@ -71,7 +71,6 @@ static Result run(T bias, T seconds, unsigned seed) {
 
   ps::VoxelPMC<T, D>::Parameters p;
   p.cosinePowerIon = 500;
-  ps::VoxelPMC<T, D> pmc(lat, fill, material, p);
   typename ps::VoxelPMC<T, D>::FCParameters f;
   f.meanEnergy = bias + 14.0;      // sheath drop: Vs = 84 V gives Vd = 98 V
   if (const char *e = std::getenv("FC_RANGE")) f.rangePerEv = std::atof(e);
@@ -85,11 +84,11 @@ static Result run(T bias, T seconds, unsigned seed) {
     f.fluxIon = 0; f.fluxF = 0;
     f.fluxCF3p = f.fluxCF2p = f.fluxC2F4p = f.fluxC2F5p = f.fluxArp = 0;
   }
-  pmc.setSeed(seed);
-  if (std::getenv("FC_NOREEMIT")) pmc.setReemission(false);
-  if (const char *e = std::getenv("FC_BOUNCE")) pmc.setMaxBounce(std::atoi(e));
-  if (const char *e = std::getenv("FC_ARM")) pmc.setArmAfter(std::atof(e));
-  pmc.setFluorocarbon(true, f);
+  p.seed = seed;
+  if (const char *e = std::getenv("FC_BOUNCE")) p.maxBounce = std::atoi(e);
+  p.chemistry = ps::VoxelPMC<T, D>::Chemistry::Fluorocarbon;
+  p.Fluorocarbon = f;
+  ps::VoxelPMC<T, D> pmc(lat, fill, material, p);
 
   const int steps = std::getenv("FC_STEPS") ? std::atoi(std::getenv("FC_STEPS"))
                                             : 400;
@@ -103,9 +102,9 @@ static Result run(T bias, T seconds, unsigned seed) {
                 << seconds * (s + 1) / steps << " s   [P] = "
                 << pmc.polymerMonolayers() << "\n" << std::flush;
     if (s == steps / 2 - 1) {
-      oxAtHalf = pmc.oxAtomsRemoved;
-      ionThroughHalf = pmc.nIonThrough;
-      ionStoppedHalf = pmc.nIonStopped;
+      oxAtHalf = pmc.statistics().oxAtomsRemoved;
+      ionThroughHalf = pmc.statistics().nIonThrough;
+      ionStoppedHalf = pmc.statistics().nIonStopped;
     }
   }
   if (std::getenv("FC_VTU")) {
@@ -128,37 +127,37 @@ static Result run(T bias, T seconds, unsigned seed) {
   // from the ATOMS taken, not the cells flipped: a cell is 2 SiO2 units at
   // dx = 0.3 nm, so a cell count is the same number rounded, and most of the
   // noise
-  const T removed = T(pmc.oxAtomsRemoved - oxAtHalf);
+  const T removed = T(pmc.statistics().oxAtomsRemoved - oxAtHalf);
   const T rate = removed / f.rhoOxide / (W * seconds / 2) * 60.0;   // nm/min
-  const size_t thr = pmc.nIonThrough - ionThroughHalf;
-  const size_t stp = pmc.nIonStopped - ionStoppedHalf;
+  const size_t thr = pmc.statistics().nIonThrough - ionThroughHalf;
+  const size_t stp = pmc.statistics().nIonStopped - ionStoppedHalf;
   // the transfer coefficient the paper needs as an input, measured as an
   // output: the fraction of ions that reach the wafer through the film
   const T lam = (thr + stp) ? T(thr) / T(thr + stp) : T(1);
-  std::cout << "      launched " << pmc.nLaunch << ", grown " << pmc.nPolyGrown
-            << ", F-etched " << pmc.nPolyFEtch << ", sputtered "
-            << pmc.nPolySputter << ", P-wafer " << pmc.nPolyWafer
-            << ", activated " << pmc.nPolyAct
-            << ", passivated " << pmc.nOxPassivate
-            << ", Si events " << pmc.nOxEvents
-            << " (ion " << pmc.nSiIon << " / F " << pmc.nSiF
-            << " / P-wafer " << pmc.nSiPolyWafer << ")"
-            << "\n      carbon ledger: in " << pmc.nPolyGrown << ", out "
-            << std::llround(pmc.polyAtomsRemoved)
-            << " (events: F " << pmc.nPolyFEtch << " + sputter "
-            << pmc.nPolySputter << " + P-wafer " << pmc.nPolyWafer
+  std::cout << "      launched " << pmc.statistics().nLaunch << ", grown " << pmc.statistics().nPolyGrown
+            << ", F-etched " << pmc.statistics().nPolyFEtch << ", sputtered "
+            << pmc.statistics().nPolySputter << ", P-wafer " << pmc.statistics().nPolyWafer
+            << ", activated " << pmc.statistics().nPolyAct
+            << ", passivated " << pmc.statistics().nOxPassivate
+            << ", Si events " << pmc.statistics().nOxEvents
+            << " (ion " << pmc.statistics().nSiIon << " / F " << pmc.statistics().nSiF
+            << " / P-wafer " << pmc.statistics().nSiPolyWafer << ")"
+            << "\n      carbon ledger: in " << pmc.statistics().nPolyGrown << ", out "
+            << std::llround(pmc.statistics().polyAtomsRemoved)
+            << " (events: F " << pmc.statistics().nPolyFEtch << " + sputter "
+            << pmc.statistics().nPolySputter << " + P-wafer " << pmc.statistics().nPolyWafer
             << "), net "
-            << ((long long)pmc.nPolyGrown -
-                (long long)std::llround(pmc.polyAtomsRemoved))
+            << ((long long)pmc.statistics().nPolyGrown -
+                (long long)std::llround(pmc.statistics().polyAtomsRemoved))
             << ", HELD " << (long long)std::llround(pmc.polymerCarbons())
             << "  (leak "
-            << ((long long)pmc.nPolyGrown -
-                (long long)std::llround(pmc.polyAtomsRemoved) -
+            << ((long long)pmc.statistics().nPolyGrown -
+                (long long)std::llround(pmc.statistics().polyAtomsRemoved) -
                 (long long)std::llround(pmc.polymerCarbons()))
             << ")"
             << ", reflections/particle "
-            << double(pmc.nBounce) / std::max<size_t>(pmc.nLaunch, 1)
-            << ", stick/launch " << double(pmc.nPolyGrown) / std::max<size_t>(pmc.nLaunch, 1)
+            << double(pmc.statistics().nBounce) / std::max<size_t>(pmc.statistics().nLaunch, 1)
+            << ", stick/launch " << double(pmc.statistics().nPolyGrown) / std::max<size_t>(pmc.statistics().nLaunch, 1)
             << "\n";
   return {pmc.polymerMonolayers(), rate, lam, thr, stp};
 }

@@ -428,8 +428,8 @@ private:
   /// integrates its coverages in time reads dt == 0 as "solve the steady
   /// state", which means the very first step silently equilibrates the surface
   /// before any time has passed. Where the relaxation time is short that is
-  /// invisible; where a species has no sink -- a passivating adsorbate on a
-  /// sidewall, say -- it asserts a converged coverage the surface could never
+  /// invisible. Where a species has no sink (a passivating adsorbate on a
+  /// sidewall, say), it imposes a converged coverage the surface could never
   /// have reached, and because the state is then already stationary the
   /// transient steps that follow never walk it back.
   ///
@@ -441,10 +441,10 @@ private:
   /// that follows still starts from the initial state and integrates over a
   /// physical step.
   ///
-  /// The estimate is an upper bound on what the kernel will choose (it may
+  /// The estimate is an upper bound on the step the kernel takes (it may
   /// shorten the step further at a material interface, or for a
-  /// Lax-Friedrichs scheme), and it is used for one step only -- every step
-  /// after this one has a measured step to hand over. For a model that solves
+  /// Lax-Friedrichs scheme), and it is used for one step only, because every
+  /// later step can use the measured step before it. For a model that solves
   /// a steady state this is a no-op in everything but cost: the coverages are
   /// restored, so the subsequent solve warm-starts from the same state and
   /// converges to the same answer.

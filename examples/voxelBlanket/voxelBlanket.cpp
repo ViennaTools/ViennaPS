@@ -1,7 +1,7 @@
 // Blanket etch: the PMC's normalisation, with the geometry taken away.
 //
 // A flat surface has no shadowing, no reflection, and no normal to estimate,
-// so the etched depth must equal the analytic blanket rate exactly -- in both
+// so the etch rate must equal the analytic blanket rate exactly, in both
 // dimensions and at every grid spacing. Anything else is a normalisation
 // error, and this is the only test that isolates one.
 //
@@ -11,10 +11,9 @@
 //     atoms per cell    atomsPerCell = rho    * dx^D
 //
 // are BOTH equal to their nm-unit values at dx = 1, in 2D and in 3D alike.
-// Every comparison run so far has been at dx = 1, so a wrong exponent in
-// either one has been invisible. Sweeping dx separates them: a wrong power of
-// dx shows up as a depth that drifts with the grid, and differs between 2D
-// and 3D.
+// A wrong exponent in either one therefore leaves a run at dx = 1 unchanged.
+// Sweeping dx separates them: a wrong power of dx shows up as a depth that
+// drifts with the grid, and differs between 2D and 3D.
 #include <models/psChemicalMechanismIO.hpp>
 #include <models/psVoxelPMC.hpp>
 #include <psDomain.hpp>
@@ -42,7 +41,7 @@ static const T DEEP = -20.0, GAS_ABOVE = 8.0;
 struct Audit { T depth = 0, ionsPerNm2 = 0, fAdsPerNm2 = 0, area = 0, time = 0;
                T thF = 0, thO = 0; double escFrac = 0; T areaRatio = 0; double resetPerRemoval = 0;
                T ie = 0, sp = 0, th = 0;
-               T owed = 0, taken = 0, left = 0; double failFrac = 0; };
+               T owed = 0, taken = 0; double failFrac = 0; };
 
 template <int D>
 static Audit blanket(T dx, T target, T ER, unsigned seed, int steps,
@@ -78,12 +77,12 @@ static Audit blanket(T dx, T target, T ER, unsigned seed, int steps,
     fill[c] = material[c] == (int)ps::Material::GAS ? T(0) : T(1);
   }
 
-  // Only the INTERIOR is dosed correctly. Rays start GAS_ABOVE over the
+  // Only the interior is dosed correctly. Rays start GAS_ABOVE over the
   // surface with a cosine spread, so a border band of about that width loses
-  // the rays that wander out of the domain -- through four sides in 3D and
-  // two in 2D, which is the whole of the apparent dimension dependence. A
-  // feature sitting in the middle of a wide domain never sees this; a
-  // whole-domain average does. Measure the middle half only.
+  // the rays that wander out of the domain, through four sides in 3D and two
+  // in 2D, which is the whole of the apparent dimension dependence. A feature
+  // in the middle of a wide domain is unaffected by this loss, while a
+  // whole-domain average includes it. Measure the middle half only.
   const auto &dims = lat.dims();
   auto interior = [&](const std::array<int, D> &idx) {
     for (int d = 0; d < D - 1; ++d) {
@@ -123,25 +122,10 @@ static Audit blanket(T dx, T target, T ER, unsigned seed, int steps,
   if (std::getenv("BL_NOO2")) par.fluxO = T(0);
   if (const char *e = std::getenv("BL_S0")) par.stickF = std::atof(e);
 
+  par.seed = seed;
+  par.Diagnostics.freezeSurface = freeze;
+  if (const char *e = std::getenv("BL_W")) par.ionWeight = std::atof(e);
   ps::VoxelPMC<T, D> pmc(lat, fill, material, par);
-  pmc.setSeed(seed);
-  pmc.setFreezeSurface(freeze);
-  if (std::getenv("BL_FBAL")) pmc.setFluorineBalance(true);
-  if (std::getenv("BL_HANDDOWN")) pmc.setHandDown(true);
-  if (std::getenv("BL_SITES")) pmc.setSiteCounts(true);
-  if (std::getenv("BL_FLUXETCH")) pmc.setFluxEtch(true);
-  if (std::getenv("BL_SIMPLE")) pmc.setSimpleFlux(true);
-  if (const char *e = std::getenv("BL_P")) pmc.setSimpleP(std::atof(e));
-  if (std::getenv("BL_NOREEMIT")) pmc.setReemission(false);
-  if (const char *e = std::getenv("BL_ARM")) pmc.setArmAfter(std::atof(e));
-  if (std::getenv("BL_PLANE")) pmc.setPlaneAcceptance(true);
-  if (const char *e = std::getenv("BL_PWIN")) pmc.setPlaneWindow(std::atof(e));
-  // Feature toggles, to bisect which one carries the 2D/3D asymmetry.
-  if (std::getenv("BL_NOREEMIT")) pmc.setReemission(false);
-  if (std::getenv("BL_NOLOCAL")) pmc.setLocalClearing(false);
-  if (std::getenv("BL_NOFRAC")) pmc.setFractionalRemoval(false);
-  if (const char *e = std::getenv("BL_W")) pmc.setIonWeight(std::atof(e));
-  if (std::getenv("BL_NOMIRROR")) pmc.setSideReflection(false);
   const T time = target / ER;
   // Coverage is time-averaged over the second half: a single end-of-run
   // snapshot on a 20 nm patch is far too noisy to compare against 0.403.
@@ -198,36 +182,35 @@ static Audit blanket(T dx, T target, T ER, unsigned seed, int steps,
   a.area = lateral; a.time = time;
   const size_t solid1 = solidInInterior(fill);
   a.depth = static_cast<T>(solid0 - solid1) * std::pow(dx, D) / lateral;
-  a.ionsPerNm2 = static_cast<T>(pmc.nIons) / (lateral * time);
-  a.fAdsPerNm2 = static_cast<T>(pmc.nAdsF) / (lateral * time);
+  a.ionsPerNm2 = static_cast<T>(pmc.statistics().nIons) / (lateral * time);
+  a.fAdsPerNm2 = static_cast<T>(pmc.statistics().nAdsF) / (lateral * time);
   // measured removal probability per hit, against the intended p
-  a.escFrac = pmc.nHitN ? double(pmc.removedCells()) / double(pmc.nHitN) : 0.0;
+  a.escFrac = pmc.statistics().nHitN ? double(pmc.removedCells()) / double(pmc.statistics().nHitN) : 0.0;
   std::cout << "      channels: total " << pmc.removedCells()
-            << "  ion-enh " << pmc.remIE << "  sputter " << pmc.remSp
-            << "  thermal " << pmc.remTh << "   hits " << pmc.nHitN
-            << "  launches " << pmc.nLaunch << "\n";
+            << "  ion-enh " << pmc.statistics().remIE << "  sputter " << pmc.statistics().remSp
+            << "  thermal " << pmc.statistics().remTh << "   hits " << pmc.statistics().nHitN
+            << "  launches " << pmc.statistics().nLaunch << "\n";
   a.resetPerRemoval = pmc.removedCells()
-      ? double(pmc.nBareReset) / double(pmc.removedCells()) : 0.0;
+      ? double(pmc.statistics().nBareReset) / double(pmc.removedCells()) : 0.0;
   // Removal by channel, as depth per second, so 2D and 3D compare
   // directly against the analytic rate regardless of cell size.
   const T perDepth = std::pow(dx, D) / (lateral * time);
-  a.ie = static_cast<T>(pmc.remIE) * perDepth;
-  a.sp = static_cast<T>(pmc.remSp) * perDepth;
-  a.th = static_cast<T>(pmc.remTh) * perDepth;
+  a.ie = static_cast<T>(pmc.statistics().remIE) * perDepth;
+  a.sp = static_cast<T>(pmc.statistics().remSp) * perDepth;
+  a.th = static_cast<T>(pmc.statistics().remTh) * perDepth;
   // The ledger, all three as an equivalent depth in nm.
   const typename ps::VoxelPMC<T, D>::Parameters pp{};
-  a.owed = static_cast<T>(pmc.atomsOwed) / (pp.rho * lateral);
+  a.owed = static_cast<T>(pmc.statistics().atomsOwed) / (pp.rho * lateral);
   a.taken = static_cast<T>(pmc.removedCells()) * std::pow(dx, D) / lateral;
-  a.left = static_cast<T>(pmc.outstandingCredit()) / (pp.rho * lateral);
   a.failFrac = pmc.removedCells()
-      ? double(pmc.nRemoveFail) / double(pmc.removedCells()) : 0.0;
+      ? double(pmc.statistics().nRemoveFail) / double(pmc.removedCells()) : 0.0;
   a.areaRatio = nAvg ? sArea / nAvg : T(0);
   a.thF = nAvg ? sF / nAvg : T(0);
-  a.thO = pmc.nLaunch ? double(pmc.nHitN) / double(pmc.nLaunch) : 0.0;
-  std::cout << "      removals on first hit " << pmc.nRem0
-            << ", after a reflection " << pmc.nRemB
-            << "   -> " << (pmc.nRem0 + pmc.nRemB ?
-                 100.0 * pmc.nRemB / (pmc.nRem0 + pmc.nRemB) : 0.0)
+  a.thO = pmc.statistics().nLaunch ? double(pmc.statistics().nHitN) / double(pmc.statistics().nLaunch) : 0.0;
+  std::cout << "      removals on first hit " << pmc.statistics().nRem0
+            << ", after a reflection " << pmc.statistics().nRemB
+            << "   -> " << (pmc.statistics().nRem0 + pmc.statistics().nRemB ?
+                 100.0 * pmc.statistics().nRemB / (pmc.statistics().nRem0 + pmc.statistics().nRemB) : 0.0)
             << " % of removals come from reflected particles\n";
   return a;
 }
@@ -284,9 +267,9 @@ int main(int argc, char **argv) {
   // file quotes a flux per SITE, so the areal rate is that times sigma0.
   const auto pp = ps::VoxelPMC<T, 3>::Parameters{};
   const T sigma0 = pp.sigma0;
-  // nIons counts EMITTED ion events, and the ion weight multiplies those
+  // nIons counts emitted ion events, and the ion weight multiplies those
   // while dividing the yield each carries, so the counter must be compared
-  // against weight * flux * sigma0 -- not against the physical rate.
+  // against weight * flux * sigma0, the physical rate times the weight.
   const T ionWeight = 4;
   const T ionExpect = pp.fluxIon * sigma0 * ionWeight;
   std::cout << "   ion flux " << pp.fluxIon * sigma0 << "/nm^2/s physical, x"
@@ -313,7 +296,7 @@ int main(int argc, char **argv) {
   // BL_2DONLY: a flat-surface rate check needs no 3D box and no frozen run
   const bool only2d = std::getenv("BL_2DONLY") != nullptr;
   // BL_DX: one spacing, 2D. nu = sigma0*dx^(D-1), so dx = 0.1 nm gives nu = 1
-  // in 2D -- a cell IS a site, and every mapping factor becomes unity.
+  // in 2D, where a cell is a site and every mapping factor becomes unity.
   if (const char *e = std::getenv("BL_DX")) {
     const T dx = std::atof(e);
     std::cout << "   nu = sigma0*dx^(D-1) = " << 10.0 * dx << "\n";

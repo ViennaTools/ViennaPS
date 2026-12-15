@@ -2,11 +2,13 @@
 
 #ifdef VIENNACORE_COMPILE_GPU
 
+#include <csCellBand.hpp>
 #include <csVoxelAdvance.hpp>
-#include <csVoxelFlux.hpp>
 #include <csVoxelInteraction.hpp>
 
-// for SurfaceChemistryParamsGPU: the ion runs on the SAME device callables
+#include "psVoxelFlux.hpp"
+
+// for SurfaceChemistryParamsGPU: the ion runs on the same GPU callables
 // the level-set GPU arm uses, so it is parameterised by the same struct
 #include "psSurfaceChemistry.hpp"
 
@@ -23,23 +25,22 @@ namespace viennaps {
 
 using namespace viennacore;
 
-/// The voxel neutral transport on the GPU: the surface band as OptiX cell
-/// primitives, the per-cell sticking the chemistry computed on the host
-/// uploaded beside them, and ViennaRay's cell pipeline doing what the CPU
-/// engines do -- deposit the full incident weight, re-emit (1-s) diffusely
-/// about the Youngs normal.
+/// The voxel neutral transport on the GPU. The surface band becomes OptiX cell
+/// primitives, the per-cell sticking computed by the chemistry on the host is
+/// uploaded beside them, and ViennaRay's cell pipeline does what the CPU
+/// engines do, depositing the full incident weight and re-emitting (1-s)
+/// diffusely about the Youngs normal.
 ///
 /// The DOWNLOADED result is raw incident rate per band cell. The CPU
-/// convention -- spread over the interface neighbourhood, divide by area,
-/// smooth one ring -- is applied on the host with the CPU flux's own
-/// operators, which is exactly equivalent: all three are linear in the
-/// per-cell totals, and the per-encounter spreading the CPU does commutes
+/// convention (spread over the interface neighbourhood, divide by area,
+/// smooth one ring) is applied on the host with the CPU flux's own
+/// operators. This is exactly equivalent, because all three are linear in
+/// the per-cell totals and the per-encounter spreading on the CPU commutes
 /// with summation over encounters.
 template <class NumericType, int D> class VoxelFluxGPU {
   const viennacs::LatticeMap<NumericType, D> *lattice_;
   const std::vector<NumericType> *fill_;
-  viennacs::VoxelFlux<NumericType, D> ops_; ///< host-side spread/area/smooth
-  viennacs::VoxelAdvance<NumericType, D> advance_;
+  VoxelFlux<NumericType, D> ops_; ///< host-side spread/area/smooth
 
   std::shared_ptr<DeviceContext> context_;
   viennaray::gpu::TraceCell<float, D> tracer_;
@@ -65,7 +66,7 @@ public:
                const std::vector<NumericType> &fill,
                std::shared_ptr<DeviceContext> context)
       : lattice_(&lattice), fill_(&fill), ops_(lattice, fill),
-        advance_(lattice), context_(context), tracer_(context),
+        context_(context), tracer_(context),
         ionTracer_(context) {
     viennaray::gpu::Particle<float> particle;
     particle.name = "VoxelNeutral";
@@ -89,10 +90,10 @@ public:
     tracer_.prepareParticlePrograms();
   }
 
-  /// Sets the ion up once, from the mechanism: the SAME device callables and
-  /// the same parameter struct the level-set GPU arm uses -- energy sampled
-  /// on init, yield channels deposited per hit, energy-dependent coned
-  /// reflection. A mechanism without an ion leaves this a no-op.
+  /// Sets the ion up once, from the mechanism, with the same GPU callables and
+  /// the same parameter struct the level-set GPU arm uses (energy sampled on
+  /// init, yield channels deposited per hit, energy-dependent coned
+  /// reflection). A mechanism without an ion leaves this a no-op.
   template <class Mechanism> void configureIon(const Mechanism &mech) {
     if (ionConfigured_ || !mech.ionSource.present || mech.ionYields.empty())
       return;
@@ -124,6 +125,7 @@ public:
       p.yieldEth[nYield] = static_cast<float>(y.Eth);
       p.yieldB[nYield] = static_cast<float>(y.B);
       p.yieldEnhanced[nYield] = y.enhanced ? 1 : 0;
+      p.yieldLaw[nYield] = y.angularLaw;
       minEth = std::min(minEth, y.Eth);
 
       int nOverride = 0;
@@ -174,20 +176,19 @@ public:
     ionParamsBuffer_.free();
   }
 
-  // holds device buffers and a tracer bound to them: not copyable or movable
+  // holds GPU buffers and a tracer bound to them, hence not copyable or movable
   VoxelFluxGPU(const VoxelFluxGPU &) = delete;
   VoxelFluxGPU &operator=(const VoxelFluxGPU &) = delete;
 
   bool ionConfigured() const { return ionConfigured_; }
 
-  /// Rebuilds the device geometry from the CURRENT fills: the band, the
-  /// boxes, the Youngs normals. Once per step, before the species traces --
+  /// Rebuilds the GPU geometry (the band, the boxes, the Youngs normals) from
+  /// the current fills. Once per step, before the species traces, since the
   /// fills do not move between them. `effectiveMaterial`, when given, also
   /// arms the ion tracer: the yield overrides resolve per material, so the
   /// ion must know what every band cell is made of.
   void prepareGeometry(viennacs::NormalEstimator estimator,
                        const std::vector<int> *effectiveMaterial = nullptr) {
-    const auto band = advance_.interfaceBand(*fill_);
     viennacs::VoxelInteraction<NumericType, D> interaction(*lattice_, *fill_,
                                                            estimator);
     const auto &dims = lattice_->dims();
@@ -223,7 +224,9 @@ public:
         rem /= static_cast<size_t>(dims[d]);
       }
       const int id = lattice_->cellId(idx);
-      if (id < 0 || !band[id] || (*fill_)[id] <= NumericType(0))
+      // the surface band, by the cell set's one rule (as the CPU's trees)
+      if (id < 0 ||
+          !viennacs::CellBand<NumericType, D>::inBand(*lattice_, *fill_, idx))
         continue;
       Vec3Df p{0.f, 0.f, 0.f};
       for (int d = 0; d < D; ++d)
@@ -312,8 +315,8 @@ public:
                                  const std::vector<NumericType> &sticking,
                                  unsigned seed,
                                  int smoothingNeighbors = 1) {
-    // two per-cell arrays, laid out [sticking | walkOut] as the device
-    // indexes them: slot 0 at primID, slot 1 at numElements + primID
+    // two per-cell arrays, laid out [sticking | walkOut] as indexed on the
+    // GPU: slot 0 at primID, slot 1 at numElements + primID
     std::vector<float> cellData(2 * primCell_.size());
     for (size_t p = 0; p < primCell_.size(); ++p) {
       cellData[p] = static_cast<float>(sticking[primCell_[p]]);
@@ -369,8 +372,8 @@ public:
   }
 
   /// The ion: yield-weighted flux per channel, per cell, in the CPU ion's
-  /// convention -- spread, area-normalised with the same sliver guard,
-  /// smoothed one ring.
+  /// convention (spread, area-normalised with the same sliver guard,
+  /// smoothed one ring).
   std::vector<std::vector<NumericType>>
   traceIon(size_t numRays, unsigned seed) {
     ionTracer_.setNumberOfRaysFixed(numRays);

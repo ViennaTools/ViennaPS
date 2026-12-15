@@ -1,9 +1,10 @@
 // The cell geometry on the GPU against the voxel flux on the CPU.
 //
-// Same fills, same source law, same deposit-full-weight-and-re-emit
-// convention: what differs is where the transport runs and how a ray finds
-// the surface -- the DDA or embree on the CPU, an OptiX BVH over cell boxes
-// on the GPU. The flux profiles must agree statistically.
+// Both runs use the same fills, the same source law and the same
+// deposit-full-weight-and-re-emit convention. What differs is where the
+// transport runs and how a ray finds the surface, with the DDA or embree on
+// the CPU and an OptiX BVH over cell boxes on the GPU. The flux profiles must
+// agree statistically.
 //
 // Two known differences are tolerated and bounded, not hidden:
 //   - the re-emission restart: the CPU displaces the origin past the
@@ -96,8 +97,8 @@ int main() {
   const T sourceFlux = 1.0;
 
   // ---------------- the CPU reference ----------------
-  cs::VoxelFlux<T, D> cpuFlux(lat, fill);
-  cpuFlux.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  ps::VoxelFlux<T, D> cpuFlux(lat, fill);
+  cpuFlux.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   const auto cpu = cpuFlux.trace(numRays, sourceFlux, sticking);
 
   // ---------------- the GPU arm ----------------
@@ -323,8 +324,8 @@ int main() {
   }
 
   // ---------------- the whole masked etch, ion on the GPU ----------------
-  // SF6/O2: neutrals AND the ion on the device, against the CPU arm. The
-  // mask must stay, the floor must move the same distance.
+  // SF6/O2 with the neutrals and the ion on the GPU, against the CPU arm. The
+  // mask must stay, and the floor must move the same distance.
   {
     auto mech = ps::readChemicalMechanism<T>(
         std::string(VIENNAPS_MECHANISM_DIR) + "/sf6o2.mechanism.json");

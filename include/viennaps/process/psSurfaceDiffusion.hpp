@@ -62,7 +62,8 @@ public:
     if (i >= points_.size()) {
       VIENNACORE_LOG_ERROR("NeighborSearch::getRadius point index is invalid.");
     }
-    const auto neighbors = tree_.findNearestWithinRadius(points_[i], radius);
+    // the KD tree of ViennaCore 2.4 and later takes the squared radius
+    const auto neighbors = tree_.findNearestWithinRadius(points_[i], radius * radius);
     return convertNeighbors(neighbors);
   }
 
@@ -76,8 +77,9 @@ private:
       return result;
     }
     result.reserve(neighbors->size());
-    for (const auto &[index, distance] : *neighbors) {
-      result.emplace_back(static_cast<std::size_t>(index), distance);
+    // the KD tree of ViennaCore 2.4 and later returns squared distances
+    for (const auto &[index, distanceSquared] : *neighbors) {
+      result.emplace_back(static_cast<std::size_t>(index), std::sqrt(distanceSquared));
     }
     return result;
   }

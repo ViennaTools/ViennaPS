@@ -4,9 +4,12 @@ set(VIENNAPS_GPU_MODELS
     CACHE STRING "ViennaPS GPU process models.")
 
 # Incldue directories for PTX and optix-ir compilation (force cache to update with new entries)
+# ViennaCS's too, since the cell set's callables read its estimators
+# (csLatticeNormals.hpp)
 if(NOT VIENNAPS_PASSED_FIRST_CONFIGURE)
   set(VIENNACORE_NVCC_INCLUDE_DIRS
       ${VIENNACORE_NVCC_INCLUDE_DIRS} "${PROJECT_SOURCE_DIR}/include/viennaps"
+      "${ViennaCS_SOURCE_DIR}/include/viennacs"
       CACHE STRING "PTX include directories" FORCE)
 endif()
 
@@ -26,10 +29,11 @@ viennacore_add_optixir(
   "${VIENNAPS_GPU_MODELS}/TEOSPECVD.cuh"
   "${VIENNAPS_GPU_MODELS}/VoxelPMC.cuh"
   "${PROJECT_SOURCE_DIR}/include/viennaps/models/psVoxelPMCParamsGPU.hpp"
-  # ViennaRay's shared device headers too: these callables read LaunchParams,
-  # so a layout change there must rebuild this module or the device reads a
-  # stale struct with no build error (it happened: the ion silently lost its
-  # yield parameters and stopped etching).
+  "${ViennaCS_SOURCE_DIR}/include/viennacs/csLatticeNormals.hpp"
+  # ViennaRay's shared GPU headers too, since these callables read
+  # LaunchParams. A layout change there must rebuild this module, or the GPU
+  # reads a stale struct with no build error (an ion can then read its yield
+  # parameters at the wrong offsets and stop etching).
   "${VIENNARAY_GPU_SHARED_HEADERS}")
 
 set(VIENNAPS_GPU_DEPENDENCIES

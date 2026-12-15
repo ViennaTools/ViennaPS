@@ -1,7 +1,8 @@
-// The two arms in THREE dimensions: same trench, same mechanism file, level
-// set against voxels. Everything below is the 2D comparison re-run with D = 3
-// -- the components are dimension-templated, but a template argument is a
-// claim, not a verification, and the full chain has never executed in 3D.
+// The two arms in three dimensions, with the same trench and the same
+// mechanism file, level set against voxels. Everything below is the 2D
+// comparison re-run with D = 3. The components are dimension-templated, but a
+// template argument is only a claim until the full chain runs in 3D, which is
+// what this example does.
 #include <models/psChemicalMechanismIO.hpp>
 #include <models/psSurfaceChemistry.hpp>
 #include <models/psVoxelChemistry.hpp>
@@ -119,7 +120,7 @@ Profile voxelArm(ps::ChemicalMechanism<T> mech, T time, int steps, size_t rays,
   }
   ps::VoxelChemistry<T,D> vox(mech,lat,fill,material);
   vox.setNormalEstimator(est);
-  vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   if (std::getenv("VOXEL_GPU")) // opt-in: the whole transport on the GPU
     vox.setUseGPU(true);
   if(const char*rpc=std::getenv("VOXEL_RPC")) vox.setRaysPerCell(std::atol(rpc));

@@ -1,7 +1,7 @@
 // Neutral supply to the trench floor, voxel arm against the PMC, on the
-// IDENTICAL INITIAL geometry -- no etching, so no roughness has developed and
-// the two surfaces are the same staircase. Any difference in coverage is
-// therefore transport, not representation.
+// identical initial geometry. Without etching no roughness has developed and
+// the two surfaces are the same staircase, so any difference in coverage is
+// due to transport alone.
 #include <models/psChemicalMechanismIO.hpp>
 #include <models/psVoxelChemistry.hpp>
 #include <models/psVoxelPMC.hpp>
@@ -59,15 +59,15 @@ int main(int argc, char **argv) {
   auto fillV = fill; auto matV = material;
   ps::VoxelChemistry<T, D> vox(mech, lat, fillV, matV);
   vox.setRaysPerCell(2000);
-  vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   auto cov = vox.makeCoverages();
   vox.initialiseCoverages(cov, 1000u, 200, T(1e-8));
   // ---- PMC: hold the geometry still and let the states equilibrate
   auto fillP = fill; auto matP = material;
-  ps::VoxelPMC<T, D> pmc(lat, fillP, matP);
-  pmc.setSeed(7);
-  pmc.setNormalEstimator(cs::NormalEstimator::InterfaceAverage);
-  pmc.setFreezeSurface(true);              // adsorb and desorb, never remove
+  ps::VoxelPMCParameters<T> pp;
+  pp.seed = 7;
+  pp.Diagnostics.freezeSurface = true;     // adsorb and desorb, never remove
+  ps::VoxelPMC<T, D> pmc(lat, fillP, matP, pp);
   // time-average: one snapshot of ~36 binary cells has sigma ~ 0.08, which
   // is the whole effect being looked for
   const auto &stRef = pmc.states();
@@ -113,9 +113,6 @@ int main(int argc, char **argv) {
       sv += cov[id][0]; sp += acc[id]; ++n; break;
     }
   }
-  std::cout << "    acceptance: " << pmc.nAcc << " tests, mean raw value "
-            << (pmc.nAcc ? pmc.sumAccRaw / pmc.nAcc : 0.0) << ", clamped at 1 in "
-            << (pmc.nAcc ? 100.0 * pmc.nAccClamped / pmc.nAcc : 0.0) << " % of them\n";
   std::cout << "\n  floor mean |x|<18:  voxel " << sv / n << "   PMC " << sp / n
             << "   analytic blanket 0.403\n";
 }

@@ -20,19 +20,20 @@
 // class calls the same functions, so the two arms differ only in how a ray
 // finds the surface and what normal it meets there.
 //
-// THE NORMAL IS THE POINT. Every mechanism run so far is thermal, and the
-// normal enters only through a re-emission direction, so a face normal and a
-// Youngs normal gave answers differing in the third decimal. An ion yield
-// depends on cos(theta) explicitly, so the 15-60 degrees a face normal is
-// wrong by on a tilted surface acts directly on the result. This is the case
-// the two estimators exist to be compared on.
+// THE NORMAL IS THE POINT. In a purely thermal mechanism the normal enters
+// only through a re-emission direction, and a face normal and a Youngs normal
+// give answers that differ in the third decimal. An ion yield depends on
+// cos(theta) explicitly, so the 15-60 degrees a face normal is wrong by on a
+// tilted surface acts directly on the result. This is the case the two
+// estimators exist to be compared on.
 
 #include "psChemicalMechanismIO.hpp"
 #include "psIonModelUtil.hpp"
 #include "psSurfaceChemistry.hpp"
 
-#include <csVoxelFlux.hpp>
+#include "psVoxelFlux.hpp"
 
+#include <rayParticleLaunch.hpp>
 #include <rayReflection.hpp>
 
 namespace viennaps {
@@ -47,7 +48,8 @@ template <class NumericType, int D> class VoxelIonFlux {
   const viennacs::LatticeMap<NumericType, D> &lattice_;
   const std::vector<NumericType> &fill_;
   const std::vector<int> &material_;
-  viennacs::VoxelFlux<NumericType, D> walker_; ///< for traceToSurface/deposit
+  /// the tracer (source, traversal, sides) and the deposit operators
+  VoxelFlux<NumericType, D> walker_;
   viennacs::VoxelAdvance<NumericType, D> areas_;
 
   NumericType aEnergy_ = 0;
@@ -75,12 +77,12 @@ public:
       minEth_ = 0;
   }
 
-  /// Yield-weighted flux per channel, per cell. Index c follows
-  /// mech.ionYields, whose gasIndex names the species each channel writes.
-  void setTraversalEngine(viennacs::TraversalEngine e) {
+  void setTraversalEngine(viennaray::TraversalEngine e) {
     walker_.setTraversalEngine(e);
   }
 
+  /// Yield-weighted flux per channel, per cell. Index c follows
+  /// mech.ionYields, whose gasIndex names the species each channel writes.
   std::vector<std::vector<NumericType>> trace(size_t numRays,
                                               unsigned seed = 1) const {
     walker_.prepareTransport(); // the walker's rays fly outside its trace()
@@ -93,25 +95,20 @@ public:
     const auto &src = mech_.ionSource;
     const NumericType delta = lattice_.gridDelta();
     const auto &dims = lattice_.dims();
-    const auto &minCorner = lattice_.minCorner();
 
-    std::array<NumericType, D> sourceMin{}, sourceMax{};
-    for (int d = 0; d < D; ++d) {
-      sourceMin[d] = minCorner[d];
-      sourceMax[d] = minCorner[d] + delta * static_cast<NumericType>(dims[d]);
-    }
-    NumericType sourceArea = 1;
-    for (int d = 0; d < D - 1; ++d)
-      sourceArea *= (sourceMax[d] - sourceMin[d]);
+    const auto &tracer = walker_.tracer();
+    using Hit = viennaray::CellHit<NumericType, D>;
+    using Flight =
+        typename VoxelFlux<NumericType, D>::Tracer::Flight;
+    const NumericType sourceArea = tracer.sourceArea();
 
     // The ion's source is far more directional than a neutral's: an exponent
     // of several hundred is a near-collimated beam, which is what makes the
     // sidewalls of a feature see almost no ion flux.
-    const NumericType exponent = NumericType(1) / (src.exponent + NumericType(1));
-    // The geometric share a ray carries. The SOURCE FLUX is applied per
+    // The geometric share a ray carries. The source flux is applied per
     // channel at deposit time, because each yield channel writes into its own
-    // gas species and those species may declare different fluxes -- which is
-    // what the level-set arm does (gamma[g] = flux[g] * gas[g].sourceFlux).
+    // gas species and those species may declare different fluxes. The
+    // level-set arm does the same (gamma[g] = flux[g] * gas[g].sourceFlux).
     // Scaling every channel by channel 0's flux silently halves or doubles
     // the others.
     const NumericType rayRate =
@@ -128,147 +125,138 @@ public:
     std::vector<std::vector<NumericType>> collected(
         nChannels, std::vector<NumericType>(fill_.size(), NumericType(0)));
 
-#pragma omp parallel
-    {
-      std::vector<std::vector<NumericType>> mine(
-          nChannels, std::vector<NumericType>(fill_.size(), NumericType(0)));
-      const unsigned thread =
+    int threads = 1;
 #ifdef _OPENMP
-          static_cast<unsigned>(omp_get_thread_num());
-#else
-          0u;
+    threads = omp_get_max_threads();
 #endif
-      RNG rng(seed * 7919u + thread);
-      std::uniform_real_distribution<NumericType> uni(NumericType(0),
-                                                      NumericType(1));
+    std::vector<std::vector<std::vector<NumericType>>> mine(
+        static_cast<size_t>(threads));
+    // the rays on the threads as they become free, each with its own stream
+    // of the run's seed (viennaray::launchParticles), as for the neutrals
+    // (VoxelFlux)
+    viennaray::launchParticles(
+        static_cast<long long>(numRays), threads,
+        static_cast<std::uint64_t>(seed), 64, true,
+        [&](int thread) {
+          mine[thread].assign(nChannels, std::vector<NumericType>(
+                                             fill_.size(), NumericType(0)));
+        },
+        [&](long long, int thread, RNG &rng) {
+          // ViennaRay's SourceRandom (viennaray::BoxSource), the same law as
+          // the neutrals with the ion's exponent: 3D sample, projected in 2D
+          std::array<NumericType, D> origin{}, direction{};
+          tracer.sample(src.exponent, rng, origin, direction);
 
-#pragma omp for schedule(static)
-      for (long long r = 0; r < static_cast<long long>(numRays); ++r) {
-        std::array<NumericType, D> origin{}, direction{};
-        for (int d = 0; d < D - 1; ++d)
-          origin[d] = sourceMin[d] + (sourceMax[d] - sourceMin[d]) * uni(rng);
-        origin[D - 1] = sourceMax[D - 1];
+          NumericType energy = impl::initNormalDistEnergy<NumericType>(
+              rng, src.meanEnergy, src.sigmaEnergy);
+          NumericType weight = rayRate;
 
-        // Same 3D-sample-and-project as the neutral source: the polar angle of
-        // the 3D cosine law is not the angle of the 2D one.
-        const NumericType cosT = std::pow(uni(rng), exponent);
-        const NumericType sinT =
-            std::sqrt(std::max(NumericType(0), NumericType(1) - cosT * cosT));
-        const NumericType phi = NumericType(2) * NumericType(M_PI) * uni(rng);
-        if constexpr (D == 2) {
-          const NumericType dx = std::cos(phi) * sinT, dy = -cosT;
-          const NumericType n = std::sqrt(dx * dx + dy * dy);
-          direction[0] = dx / n;
-          direction[1] = dy / n;
-        } else {
-          direction[0] = std::cos(phi) * sinT;
-          direction[1] = std::sin(phi) * sinT;
-          direction[2] = -cosT;
-        }
-
-        NumericType energy = impl::initNormalDistEnergy<NumericType>(
-            rng, src.meanEnergy, src.sigmaEnergy);
-        NumericType weight = rayRate;
-
-        for (int bounce = 0; bounce < 200; ++bounce) {
-          const auto hit = walker_.traceToSurface(origin, direction, rng);
+          auto hit = walker_.traceToSurface(origin, direction, rng);
           if (!hit.hit())
-            break;
+            return;
+          tracer.fly(
+              hit, origin, direction, rng, true, false, 64, nullptr, false,
+              [&](const Hit &h, std::array<NumericType, D> &o,
+                  std::array<NumericType, D> &dir, int bounce) {
+                NumericType dot = 0;
+                for (int d = 0; d < D; ++d)
+                  dot += dir[d] * h.normal[d];
+                const NumericType cosTheta =
+                    std::min(NumericType(1), std::max(NumericType(0), -dot));
+                const NumericType incAngle = std::acos(cosTheta);
+                const NumericType sqrtE = std::sqrt(energy);
+                const auto mat = MaterialMap::mapToMaterial(material_[h.cellId]);
 
-          NumericType dot = 0;
-          for (int d = 0; d < D; ++d)
-            dot += direction[d] * hit.normal[d];
-          const NumericType cosTheta =
-              std::min(NumericType(1), std::max(NumericType(0), -dot));
-          const NumericType incAngle = std::acos(cosTheta);
-          const NumericType sqrtE = std::sqrt(energy);
-          const auto mat = MaterialMap::mapToMaterial(material_[hit.cellId]);
+                for (size_t c = 0; c < nChannels; ++c) {
+                  const auto &y = mech_.ionYields[c];
+                  const NumericType A = y.materialA.get(mat);
+                  const NumericType Eth = y.materialEth.get(mat);
+                  NumericType f;
+                  if (y.angularLaw == 1 && y.enhanced) {
+                    // Guo and Sawin 2009, Table II (IonYield::angularLaw)
+                    const NumericType t =
+                        incAngle * NumericType(180) / NumericType(M_PI);
+                    f = t <= NumericType(25)
+                            ? NumericType(1)
+                            : std::max((90 - t) / 65 - (t - 25) * (t - 90) / 5000,
+                                       NumericType(0));
+                  } else if (y.angularLaw == 1) {
+                    // Guo, Bai and Sawin 2009, Eq. (8) (IonYield::angularLaw)
+                    const NumericType c = cosTheta;
+                    f = std::max(
+                        ((((NumericType(-81.70) * c + NumericType(224.03)) * c -
+                           NumericType(208.19)) * c + NumericType(67.569)) * c -
+                         NumericType(0.711)) * c - NumericType(0.0242),
+                        NumericType(0));
+                  } else if (y.enhanced) {
+                    f = cosTheta < NumericType(0.5)
+                            ? std::max(NumericType(3) - NumericType(6) * incAngle /
+                                                            NumericType(M_PI),
+                                       NumericType(0))
+                            : NumericType(1);
+                  } else {
+                    f = std::max((NumericType(1) +
+                                  y.B * (NumericType(1) - cosTheta * cosTheta)) *
+                                     cosTheta,
+                                 NumericType(0));
+                  }
+                  const NumericType Y =
+                      A * std::max(sqrtE - std::sqrt(Eth), NumericType(0)) * f;
+                  if (Y > NumericType(0))
+                    walker_.deposit(mine[thread][c], h.index,
+                                    Y * weight * channelFlux[c]);
+                }
 
-          for (size_t c = 0; c < nChannels; ++c) {
-            const auto &y = mech_.ionYields[c];
-            const NumericType A = y.materialA.get(mat);
-            const NumericType Eth = y.materialEth.get(mat);
-            NumericType f;
-            if (y.enhanced) {
-              f = cosTheta < NumericType(0.5)
-                      ? std::max(NumericType(3) - NumericType(6) * incAngle /
-                                                      NumericType(M_PI),
-                                 NumericType(0))
-                      : NumericType(1);
-            } else {
-              f = std::max((NumericType(1) +
-                            y.B * (NumericType(1) - cosTheta * cosTheta)) *
-                               cosTheta,
-                           NumericType(0));
-            }
-            const NumericType Y =
-                A * std::max(sqrtE - std::sqrt(Eth), NumericType(0)) * f;
-            if (Y > NumericType(0))
-              walker_.deposit(mine[c], hit.index, Y * weight * channelFlux[c]);
-          }
+                // A steep hit is absorbed; a grazing one reflects.
+                NumericType sticking = 1;
+                if (incAngle > thetaRMin)
+                  sticking = NumericType(1) -
+                             std::min(NumericType(1),
+                                      std::max(NumericType(0),
+                                               (incAngle - thetaRMin) /
+                                                   (thetaRMax - thetaRMin)));
+                if (sticking >= NumericType(1))
+                  return Flight::Stop;
 
-          // A steep hit is absorbed; a grazing one reflects.
-          NumericType sticking = 1;
-          if (incAngle > thetaRMin)
-            sticking = NumericType(1) -
-                       std::min(NumericType(1),
-                                std::max(NumericType(0),
-                                         (incAngle - thetaRMin) /
-                                             (thetaRMax - thetaRMin)));
-          if (sticking >= NumericType(1))
-            break;
+                const NumericType newEnergy = impl::updateEnergy<NumericType>(
+                    rng, energy, incAngle, aEnergy_, inflect, src.n_l);
+                if (newEnergy <= minEth_)
+                  return Flight::Stop;
+                energy = newEnergy;
 
-          const NumericType newEnergy = impl::updateEnergy<NumericType>(
-              rng, energy, incAngle, aEnergy_, inflect, src.n_l);
-          if (newEnergy <= minEth_)
-            break;
-          energy = newEnergy;
+                Vec3D<NumericType> rayDir3{0, 0, 0}, normal3{0, 0, 0};
+                for (int d = 0; d < D; ++d) {
+                  rayDir3[d] = dir[d];
+                  normal3[d] = h.normal[d];
+                }
+                const auto newDir =
+                    viennaray::ReflectionConedCosine<NumericType, D>(
+                        rayDir3, normal3, rng,
+                        NumericType(M_PI_2) - std::min(incAngle, minAngle));
 
-          Vec3D<NumericType> rayDir3{0, 0, 0}, normal3{0, 0, 0};
-          for (int d = 0; d < D; ++d) {
-            rayDir3[d] = direction[d];
-            normal3[d] = hit.normal[d];
-          }
-          const auto newDir = viennaray::ReflectionConedCosine<NumericType, D>(
-              rayDir3, normal3, rng,
-              NumericType(M_PI_2) - std::min(incAngle, minAngle));
+                weight *= (NumericType(1) - sticking);
+                if (weight <= rayRate * NumericType(1e-4))
+                  return Flight::Stop;
 
-          weight *= (NumericType(1) - sticking);
-          if (weight <= rayRate * NumericType(1e-4))
-            break;
-
-          // Restart clear of the interface, as the neutral tracer does.
-          int axis = 0;
-          NumericType steepest = 0;
-          for (int d = 0; d < D; ++d)
-            if (std::abs(normal3[d]) > steepest) {
-              steepest = std::abs(normal3[d]);
-              axis = d;
-            }
-          const int outward = normal3[axis] > 0 ? 1 : -1;
-          int clear = 1;
-          auto probe = hit.index;
-          for (int stepOut = 0; stepOut < 8; ++stepOut) {
-            probe[axis] += outward;
-            const int nid = lattice_.cellId(probe);
-            if (nid < 0 || fill_[nid] <= NumericType(1e-9))
-              break;
-            ++clear;
-          }
-          for (int d = 0; d < D; ++d) {
-            origin[d] = hit.point[d] +
-                        normal3[d] * delta *
-                            (static_cast<NumericType>(clear) + NumericType(1e-3));
-            direction[d] = newDir[d];
-          }
-        }
-      }
-
+                // Restart clear of the interface, as the neutral tracer does.
+                std::array<NumericType, D> n{};
+                for (int d = 0; d < D; ++d)
+                  n[d] = normal3[d];
+                walker_.restartClear(h, n, o);
+                for (int d = 0; d < D; ++d)
+                  dir[d] = newDir[d];
+                // at most 200 segments per ion
+                return bounce + 1 < 200 ? Flight::Trace : Flight::Stop;
+              },
+              [](const Hit &h, std::array<NumericType, D> &,
+                 std::array<NumericType, D> &) { return h.hit(); });
+        },
+        [&](int thread) {
 #pragma omp critical
-      for (size_t c = 0; c < nChannels; ++c)
-        for (size_t i = 0; i < mine[c].size(); ++i)
-          collected[c][i] += mine[c][i];
-    }
+          for (size_t c = 0; c < nChannels; ++c)
+            for (size_t i = 0; i < mine[thread][c].size(); ++i)
+              collected[c][i] += mine[thread][c][i];
+        });
 
     // Rates become flux densities, and are smoothed, exactly as the neutral
     // channels are.

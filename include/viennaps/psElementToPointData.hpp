@@ -107,7 +107,7 @@ public:
 
       // we have to use the squared distance here
       auto closeElements =
-          elementKdTree_->findNearestWithinRadius(points[i], lookupRadius_)
+          elementKdTree_->findNearestWithinRadius(points[i], lookupRadius_ * lookupRadius_) // the KD tree of ViennaCore 2.4 and later takes the squared radius
               .value();
 
       std::vector<double> weights(closeElements.size(), 0.);

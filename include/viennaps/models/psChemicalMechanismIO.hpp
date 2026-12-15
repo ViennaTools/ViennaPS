@@ -369,7 +369,7 @@ parseChemicalMechanism(const std::string &text) {
                      static_cast<NumericType>(sticking->num("beta", 0.)),
                      static_cast<int>(sticking->num("site", 0.)));
     // blockedBy: the coverages that ATTENUATE this species, named directly.
-    // Needed whenever a species has several adsorption steps -- a chain -- for
+    // Needed whenever a species has several adsorption steps (a chain), for
     // which "the free sites of one site type" is not what the beam actually
     // loses. See GasSpecies::stickingBlockers.
     if (auto blocked = sticking->get("blockedBy");
@@ -448,6 +448,16 @@ parseChemicalMechanism(const std::string &text) {
               yieldIndex, impl::materialFromName(name),
               static_cast<NumericType>(spec->num("A", 0.)),
               static_cast<NumericType>(spec->num("Eth", 0.)));
+      // optional "angularLaw": "default" or "guo-sawin-2009"
+      // (IonYield::angularLaw); an unknown name is an error, never a silent
+      // fallback to the default forms
+      if (auto law = y->get("angularLaw"); law && !law->isNull()) {
+        if (law->text == "guo-sawin-2009")
+          mech.setIonYieldAngularLaw(yieldIndex, 1);
+        else if (law->text != "default")
+          throw std::runtime_error("mechanism file: unknown angularLaw '" +
+                                   law->text + "'");
+      }
       ++yieldIndex;
       mech.addGasFactor(ridx, channel, 1);
     }

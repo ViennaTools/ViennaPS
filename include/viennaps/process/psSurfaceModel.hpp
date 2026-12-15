@@ -42,7 +42,7 @@ public:
   /// solving the coverages and evaluating the velocities on a scratch copy,
   /// then discarding both; a model that accumulates per-step statistics inside
   /// calculateVelocities would otherwise book a step that never happened. Only
-  /// counters may respond -- the velocities returned must not change.
+  /// counters may respond, and the velocities returned must not change.
   virtual void setDiagnosticTally(bool on) {}
 
   virtual SmartPointer<std::vector<NumericType>>

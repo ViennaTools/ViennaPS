@@ -13,10 +13,10 @@
 // have.
 //
 // The mechanism is the same object the level-set arm uses, read from the same
-// file, so this does not test the chemistry -- that is already covered. What
-// it tests is the coupling: whether the flux a cell receives, divided by the
-// area it presents, is the flux density the rate law wants, and whether the
-// velocity that comes back moves the surface by the right amount.
+// file, so this does not test the chemistry, which is already covered. It
+// tests the coupling, namely whether the flux a cell receives, divided by the
+// area it presents, is the flux density that enters the rate law, and whether
+// the velocity that comes back moves the surface by the right amount.
 //
 // On a blanket the answer is analytic: no shadowing, so every cell sees the
 // incident flux, and the surface moves at the rate the mechanism reports for

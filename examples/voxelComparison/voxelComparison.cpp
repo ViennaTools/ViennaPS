@@ -68,9 +68,10 @@ Profile levelSetArm(ps::ChemicalMechanism<T> mech, T time, T gridDelta,
                     T width, T depth, size_t rays, T maskHeight = 0,
                     bool maskOnly = false,
                     ps::FluxEngineType engine = ps::FluxEngineType::CPU_TRIANGLE) {
-  // maskOnly: a FLAT substrate under the mask -- the slot in the mask is the
-  // only opening, and the etch digs the trench itself, as a real masked etch
-  // does. `depth` then only sizes probes and margins, not the geometry.
+  // maskOnly: a flat substrate under the mask, so the slot in the mask is the
+  // only opening and the etch digs the trench itself, as a real masked etch
+  // does. `depth` then sizes only probes and margins and has no effect on the
+  // geometry.
   const T trenchD = maskOnly ? T(0) : depth;
   auto domain = ps::SmartPointer<ps::Domain<T, D>>::New(gridDelta, T(4) * width,
                                                         T(4) * width);
@@ -162,7 +163,7 @@ Profile voxelArm(ps::ChemicalMechanism<T> mech, T time, T gridDelta, T width,
                            ls::SmartPointer<ls::Plane<T, D>>::New(o, n))
         .apply();
   }
-  // Every level set the domain holds, with ITS material -- a mask is a
+  // Every level set the domain holds, with its own material. A mask is a
   // second material, and hardcoding Si here is how a mask silently becomes
   // substrate. The deep margin plane leads, as more substrate.
   std::vector<ls::SmartPointer<ls::Domain<T, D>>> lss{deepPlane};
@@ -176,8 +177,8 @@ Profile voxelArm(ps::ChemicalMechanism<T> mech, T time, T gridDelta, T width,
   auto cellSet = viennacore::SmartPointer<cs::DenseCellSet<T, D>>::New();
   cellSet->setCellSetPosition(true);
   cellSet->setCoverMaterial(static_cast<int>(ps::Material::GAS));
-  // The gas cover must clear the TALLEST surface, which with a mask is the
-  // mask top -- a cover plane below it leaves the slot's gas column with no
+  // The gas cover must clear the tallest surface, which with a mask is the
+  // mask top. A cover plane below it leaves the slot's gas column with no
   // cells at all, a hole in the lattice at the trench mouth, and rays cross
   // it uninterrupted until they strike the mask from inside.
   cellSet->fromLevelSets(lss, matMap, maskHeight + T(6));
@@ -204,16 +205,16 @@ Profile voxelArm(ps::ChemicalMechanism<T> mech, T time, T gridDelta, T width,
   // Without this the estimator argument is accepted and ignored, and the two
   // voxel rows of every table are the same run twice.
   voxel.setNormalEstimator(estimator);
-  voxel.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+  voxel.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
   voxel.setRaysPerStep(rays * 200);
   auto coverages = voxel.makeCoverages();
 
   const auto bands = makeBands(width, 4 * width);
   auto surface = [&](bool field) {
-    // The highest point holding material, averaged over the band -- the same
-    // quantity the level-set probe takes from its surface mesh. The topmost
-    // partial cell is resolved within itself by its own fraction, so this is
-    // sub-grid rather than quantised to a cell face.
+    // The highest point holding material, averaged over the band, which is the
+    // same quantity the level-set probe takes from its surface mesh. The
+    // topmost partial cell is resolved within itself by its own fraction, so
+    // this height is sub-grid and free of the cell-face quantisation.
     const auto &dims = lattice.dims();
     const T lo = field ? bands.fieldLo : bands.floorLo;
     const T hi = field ? bands.fieldHi : bands.floorHi;
@@ -276,13 +277,9 @@ Profile voxelArm(ps::ChemicalMechanism<T> mech, T time, T gridDelta, T width,
   return p;
 }
 
-// NOTE ON IONS. The voxel arm does not trace an ion: an ion yield channel
-// takes the analytic normal-incidence yield, which is exact on a blanket and
-// unshadowed in a feature. Comparing an ion mechanism in a trench would
-// therefore measure that gap and nothing else, so the mechanisms here are
-// ion-free. An ion particle for the voxel arm -- carrying energy through
-// reflections and evaluating the yield against the local angle of incidence --
-// is the next piece of work, and it is what the normal estimators exist for.
+// The voxel arm traces ions with VoxelIonFlux, whose yield depends on the
+// energy the ion still carries and on the local angle of incidence. The
+// default mechanisms here (silane, sige_stack, diamond) have no ion.
 int main(int argc, char **argv) {
   std::vector<std::string> files;
   if (argc > 1)
@@ -349,9 +346,9 @@ int main(int argc, char **argv) {
             << std::setprecision(1)
             << 100 * (vxYoungs.stepCoverage / lsArm.stepCoverage - 1) << "%\n\n";
 
-  // An etch gets the masked variant too: the mask is where the per-material
-  // physics lives -- rho(Mask) = 500 and its own yields make it erode a
-  // hundred times slower -- and a bare trench never exercises any of it.
+  // An etch also runs the masked variant, because the mask is where the
+  // per-material physics lives. Its rho(Mask) = 500 and its own yields make it
+  // erode a hundred times slower, and a bare trench never exercises any of it.
   if (analytic < 0) {
     const T maskH = 30.;
     const T timeM = 5 * time; // dig ~20 nm: topography, not a one-cell dent

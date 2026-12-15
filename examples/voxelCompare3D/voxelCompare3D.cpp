@@ -1,9 +1,10 @@
 // The three surface representations on a 3D masked HOLE.
 //
-// 2D cannot pose this: a hole shadows in both lateral directions at once, so
-// the neutral supply to its floor falls off far faster than in a trench of the
-// same width. It is also the case where the binary-cell PMC is cheapest to get
-// wrong -- the staircase now has side faces on four sides of every column.
+// This case has no 2D counterpart. A hole shadows in both lateral directions
+// at once, so the neutral supply to its floor falls off far faster than in a
+// trench of the same width. It is also the case where the binary-cell PMC is
+// cheapest to get wrong, because the staircase now has side faces on four
+// sides of every column.
 #include <models/psChemicalMechanismIO.hpp>
 #include <models/psSurfaceChemistry.hpp>
 #include <models/psVoxelChemistry.hpp>
@@ -172,7 +173,7 @@ int main(int argc, char **argv) {
     if (!pmc) {
       ps::VoxelChemistry<T, D> vox(mech, lat, fill, material);
       vox.setRaysPerCell(200);
-      vox.setTraversalEngine(cs::TraversalEngine::EmbreeBVH);
+      vox.setTraversalEngine(viennaray::TraversalEngine::EmbreeBVH);
       if (const char *e = std::getenv("VOX_SPREAD"))
         vox.setSurplusSpreading(std::atoi(e));
       auto cov = vox.makeCoverages();
@@ -185,13 +186,11 @@ int main(int argc, char **argv) {
       dump("h3_voxel_final.vtu", nullptr, T(1e-6));
       std::cout << "    floor " << floorDepth(lat, fill, material, 1e-6) << " nm\n\n";
     } else {
-      ps::VoxelPMC<T, D> p(lat, fill, material);   // library defaults
-      if (const char *e = std::getenv("PMC_FITR")) p.setFitRadius(std::atoi(e));
-      if (const char *e = std::getenv("PMC_REFLR")) p.setReflectRadius(std::atoi(e));
-      if (std::getenv("PMC_NOCAP")) p.setCurvatureCap(false);
-      p.setSeed(7);
+      ps::VoxelPMCParameters<T> pp;   // library defaults
+      pp.seed = 7;
+      ps::VoxelPMC<T, D> p(lat, fill, material, pp);
       const int steps = std::max(200, (int)std::lround(600 * TARGET / 5.0));
-      std::cout << "binary-cell PMC (defaults: re-emission, accumulator, M=4)\n";
+      std::cout << "binary-cell PMC (library defaults)\n";
       tick((std::to_string(steps) + " steps").c_str(), [&]{
         for (int s = 0; s < steps; ++s) p.step(time / steps); });
       dump("h3_pmc_final.vtu", &p.states(), T(0.5));
@@ -199,10 +198,10 @@ int main(int argc, char **argv) {
       std::cout << "    floor " << floorDepth(lat, fill, material, 0.5)
                 << " nm   theta_F " << c[0] << "  theta_O " << c[1]
                 << "   removed " << p.removedCells() << "\n"
-                << "    bounces " << p.nBounce << "  could-not-place "
-                << p.nBounceFail << "  escaped/inside " << p.nEscape
-                << "  hit cap " << p.nBounceCap
-                << "   adsorbed F " << p.nAdsF << "\n";
+                << "    bounces " << p.statistics().nBounce << "  could-not-place "
+                << p.statistics().nBounceFail << "  escaped/inside " << p.statistics().nEscape
+                << "  hit cap " << p.statistics().nBounceCap
+                << "   adsorbed F " << p.statistics().nAdsF << "\n";
     }
   };
   voxelRun(false);

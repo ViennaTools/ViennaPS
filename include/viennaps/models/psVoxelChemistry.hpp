@@ -8,7 +8,7 @@
 #include <csVoxelAdvance.hpp>
 #include "psVoxelIon.hpp"
 
-#include <csVoxelFlux.hpp>
+#include "psVoxelFlux.hpp"
 
 #ifdef VIENNACORE_COMPILE_GPU
 #include "psVoxelFluxGPU.hpp"
@@ -23,8 +23,8 @@ using namespace viennacore;
 
 /// Runs a chemical mechanism on a voxel grid instead of a level set.
 ///
-/// The mechanism is untouched -- the same `ChemicalMechanism`, read from the
-/// same file, solving the same coverages and returning the same velocity as
+/// The mechanism is untouched. The same `ChemicalMechanism`, read from the
+/// same file, solves the same coverages and returns the same velocity as
 /// the level-set path. That is the point: with the chemistry provably
 /// identical, a difference between the two arms can only come from how the
 /// surface is represented, how flux reaches it, and how it moves.
@@ -59,11 +59,12 @@ template <class NumericType, int D> class VoxelChemistry {
   size_t raysPerCell_ = 0;
   viennacs::NormalEstimator estimator_ =
       viennacs::NormalEstimator::FillGradientYoungs;
-  viennacs::TraversalEngine engine_ = viennacs::TraversalEngine::GridDDA;
+  viennaray::TraversalEngine engine_ = viennaray::TraversalEngine::GridDDA;
   /// Species seeds are spaced far enough apart that species g at one step
-  /// cannot collide with species g-1 at the next: with a stride of one,
-  /// consecutive steps re-traced an identical primary-ray pattern and the
-  /// Monte-Carlo noise stopped averaging out over a slowly moving surface.
+  /// cannot collide with species g-1 at the next. With a stride of one,
+  /// consecutive steps would re-trace an identical primary-ray pattern and
+  /// the Monte-Carlo noise would stop averaging out over a slowly moving
+  /// surface.
   static constexpr unsigned kSeedStride = 7919u;
   bool useGPU_ = false;
 #ifdef VIENNACORE_COMPILE_GPU
@@ -71,7 +72,7 @@ template <class NumericType, int D> class VoxelChemistry {
   mutable std::unique_ptr<VoxelFluxGPU<NumericType, D>> gpuFlux_;
 #endif
   NumericType minimumArea_ = 0; // set from the grid spacing in the constructor
-  NumericType facetGate_ = 0;   // 0: no gate, the behaviour before it existed
+  NumericType facetGate_ = 0;   // 0: no gate
   NumericType uniformVelocity_ = 0;  // diagnostic; 0 = run the real chemistry
   mutable std::vector<NumericType> lastVelocity_, lastArea_, lastFlux_;
   /// Angular width of the NEUTRAL source, as a cosine power. 1 is the
@@ -102,8 +103,8 @@ public:
   /// Budget per surface cell; overrides setRaysPerStep.
   void setRaysPerCell(size_t n) { raysPerCell_ = n; }
 
-  /// Cells carrying enough interface to be a surface -- the same test the
-  /// chemistry uses to decide where to solve.
+  /// Cells carrying enough interface to be a surface, by the same test that
+  /// selects where the chemistry is solved.
   size_t surfaceCellCount() const {
     const auto band = advance_.interfaceBand(fill_);
     const auto &dims = lattice_.dims();
@@ -136,10 +137,10 @@ public:
   /// The material labels as they NOW are. They evolve: refreshMaterials
   /// promotes gas cells the film has grown into, so a writer that copies the
   /// construction-time labels shows a Material field frozen at t = 0 while
-  /// the fractions move -- which is how this getter came to exist.
+  /// the fractions move.
   const std::vector<int> &materials() const { return material_; }
   void setNormalEstimator(viennacs::NormalEstimator e) { estimator_ = e; }
-  void setTraversalEngine(viennacs::TraversalEngine e) { engine_ = e; }
+  void setTraversalEngine(viennaray::TraversalEngine e) { engine_ = e; }
   /// Smallest cosine between two cells' interface normals for a ray's deposit
   /// to be shared between them. 0 spreads over the whole neighbourhood, which
   /// leaks flux across a convex corner.
@@ -155,11 +156,11 @@ public:
   void setUniformVelocity(NumericType v) { uniformVelocity_ = v; }
   NumericType facetGate() const { return facetGate_; }
 
-  /// Trace the NEUTRAL transport on the GPU: the band as OptiX cell
-  /// primitives, per-cell sticking uploaded beside it. The ion channel stays
-  /// on the CPU for now; a step mixes the two freely, since each trace is
-  /// independent. Without GPU support compiled in this is refused loudly
-  /// rather than silently ignored.
+  /// Trace the transport on the GPU: the band as OptiX cell primitives,
+  /// per-cell sticking uploaded beside it. The neutrals are traced there, and
+  /// so is the ion of a mechanism that has one (VoxelFluxGPU::configureIon).
+  /// Without GPU support compiled in this is refused loudly rather than
+  /// silently ignored.
   void setUseGPU(bool use) {
 #ifdef VIENNACORE_COMPILE_GPU
     useGPU_ = use;
@@ -183,8 +184,8 @@ public:
   ///
   /// The labels come from the cell set at construction, where everything above
   /// the initial surface is GAS. A deposit grows INTO that region, and a label
-  /// resolved once at construction reaches only a few rings up: the SiGe/Si
-  /// film grew exactly three cells -- the ring-search depth -- and froze, its
+  /// resolved once at construction reaches only a few rings up. A SiGe/Si film
+  /// would grow exactly three cells, the ring-search depth, and freeze, its
   /// selective mechanism reading `default: 0` off the GAS label above. So a
   /// gas-labelled cell that has acquired material takes the label of the
   /// solid it grew from, one frontier ring per step, which is as fast as a
@@ -214,7 +215,7 @@ public:
       if (id < 0)
         continue;
       // THE RULE: filling fraction >= 0.5 is material, < 0.5 is gas. Label
-      // and geometry are then one statement -- the Material field equals the
+      // and geometry are then one statement. The Material field equals the
       // solid at the 0.5 iso, and a residue cell at fill 0.03 can never sit
       // in the void labelled silicon. Chemistry loses nothing: a hit in a
       // sub-0.5 surface cell takes its constants through the
@@ -264,15 +265,15 @@ public:
   /// The material a surface cell should react as.
   ///
   /// A cell set built to span the gas region labels everything above the
-  /// surface GAS, and the interface straddles that boundary -- so roughly half
+  /// surface GAS, and the interface straddles that boundary, so roughly half
   /// the cells carrying interface area are labelled GAS. Reacting them as GAS
   /// is wrong: a surface cell is the surface OF something, and that something
   /// is the solid beneath it. It matters most for a selective mechanism, whose
-  /// `materials:` block names the substrate and leaves `default: 0`. On the
-  /// SiGe/Si stack this was the difference between 20 nm of growth and 1 nm:
-  /// the interface cells hit the default, stuck nothing, and reacted at zero
-  /// rate. The level-set arm never sees this, because its surface points carry
-  /// the material of the material below them.
+  /// `materials:` block names the substrate and leaves `default: 0`. On a
+  /// SiGe/Si stack this makes the difference between 20 nm of growth and 1 nm,
+  /// since the interface cells would hit the default, stick nothing, and react
+  /// at zero rate. The level-set arm is free of this, because its surface
+  /// points carry the material below them.
   ///
   /// So a GAS cell holding interface takes the material of the nearest cell
   /// that is not gas, searched outward by rings.
@@ -285,8 +286,8 @@ public:
     for (int d = 0; d < D; ++d)
       sites *= static_cast<size_t>(dims[d]);
 
-    // Each cell's coverage solve is independent of every other, so this runs
-    // in parallel like the transport above it.
+    // Each cell's material is resolved from the unchanged material_,
+    // independently of every other cell, so this runs in parallel.
 #pragma omp parallel for schedule(dynamic, 64)
     for (long long flat = 0; flat < static_cast<long long>(sites); ++flat) {
       std::array<int, D> idx{};
@@ -302,9 +303,9 @@ public:
       // The NEAREST non-gas cell, by squared distance. Taking the first hit
       // in raster order instead starts at the all-minus corner, so the
       // 3-diagonal below-left-behind is tested before the face neighbour
-      // underneath: at a mask/substrate step that assigns Mask to cells
+      // underneath. At a mask/substrate step this order assigns Mask to cells
       // sitting on silicon, and the mask's yield overrides then freeze a ring
-      // of cells along the mask foot -- the very footing artefact this
+      // of cells along the mask foot, which is the very footing artefact this
       // resolution exists to prevent.
       int found = -1, bestDist = 0;
       for (int ring = 1; ring <= 3; ++ring) {
@@ -363,7 +364,7 @@ public:
   /// same: depositing `weight * sticking` here would apply the sticking twice,
   /// and for silane, whose sticking is 4e-4 at 900 K, that is a rate three
   /// orders of magnitude too small. The sticking still governs how much weight
-  /// survives to be re-emitted -- it is the deposit that must be unweighted.
+  /// survives to be re-emitted, and only the deposit must be unweighted.
   ///
   /// Untraced species are left empty here; `step` fills them from
   /// `sourceFluxes`, which knows to weight an ion channel by its yield.
@@ -390,10 +391,10 @@ public:
 
     // ONE flux object for the whole step: the fills do not move between the
     // species traces, so the acceleration structure and the per-cell caches
-    // are built once, as the GPU path already does. Rebuilding per species
-    // charged the CPU arm two extra full builds per step against the GPU's
-    // one, which a wall-time comparison would have read as method cost.
-    viennacs::VoxelFlux<NumericType, D> flux(lattice_, fill_, estimator_);
+    // are built once, as on the GPU path. Rebuilding per species would charge
+    // the CPU arm two extra full builds per step against the GPU's one, which
+    // a wall-time comparison would read as method cost.
+    VoxelFlux<NumericType, D> flux(lattice_, fill_, estimator_);
     flux.setTraversalEngine(engine_);
     flux.setFacetGate(facetGate_);
 
@@ -401,17 +402,18 @@ public:
       const auto &species = mech_.gas[g];
       if (!species.traced || species.isIonChannel)
         continue; // ion channels are traced below, by the ion itself
-      // Sticking per cell -- and it is NOT s0. The level-set particle re-emits
+      // Sticking per cell, which differs from s0. The level-set particle re-emits
       // with s0 * theta_free^n, evaluated from the coverages at the point it
       // hit (psSurfaceChemistry.hpp, ParticleNeutral::surfaceReflection). A
       // saturated surface therefore reflects far more than s0 suggests, and
       // that is what carries flux to the floor of a feature.
       //
-      // Passing s0 alone made this arm stick rays that the level-set arm would
-      // have reflected, so it saw line of sight where the level set saw a
-      // near-conformal supply. On silane at s0 = 1 the surface saturates to
-      // theta_free ~ 0.17, so theta_free^2 ~ 0.03: effectively non-sticking,
-      // and the difference between a step coverage of 0.98 and one of 0.50.
+      // Passing s0 alone would stick rays here that the level-set arm
+      // reflects, so the supply would follow line of sight where the level
+      // set carries a near-conformal one. On silane at s0 = 1 the surface
+      // saturates to theta_free ~ 0.17, so theta_free^2 ~ 0.03: effectively
+      // non-sticking, and the difference between a step coverage of 0.98 and
+      // one of 0.50.
       const int freeExp = mech_.gas[g].stickingFreeSiteExponent;
       const int site = mech_.gas[g].stickingSite;
       std::vector<NumericType> sticking(fill_.size(), NumericType(0));
@@ -432,7 +434,7 @@ public:
 #ifdef VIENNACORE_COMPILE_GPU
       if (useGPU_) {
         gamma[g] = gpuFlux_->trace(rays, species.sourceFlux, sticking,
-                                   seed + static_cast<unsigned>(g));
+                                   seed + kSeedStride * static_cast<unsigned>(g));
         continue;
       }
 #endif
@@ -469,7 +471,7 @@ public:
   /// Converge the coverages on the CURRENT surface without moving it, as the
   /// level-set arm's Process does before its first advection. Starting from
   /// bare (zero) coverages otherwise runs the opening steps at the wrong
-  /// rate, so the two arms differ at t = 0 for no physical reason -- the
+  /// rate, so the two arms differ at t = 0 for no physical reason. The
   /// error is a fixed startup cost, largest for short runs.
   ///
   /// The trace has to be repeated each sweep, not just the solve: a neutral's
@@ -498,8 +500,8 @@ public:
     int sweep = 0;
     for (; sweep < maxSweeps; ++sweep) {
       // ONE seed for every sweep. Re-seeding per sweep gives each trace fresh
-      // Monte-Carlo noise, so the coverage jitters at the noise level -- far
-      // above any sensible tolerance -- and the loop can never converge, it
+      // Monte-Carlo noise, so the coverage jitters at the noise level, far
+      // above any sensible tolerance. The loop then can never converge and
       // just burns maxSweeps. Held fixed, flux and coverage converge together
       // to the self-consistent solution for that one realisation, which is
       // what an initial condition needs to be.
@@ -561,8 +563,8 @@ public:
     lastVelocity_.assign(fill_.size(), NumericType(0));
     lastArea_.assign(fill_.size(), NumericType(0));
     lastFlux_.assign(fill_.size(), NumericType(0));
-    // the material each cell's velocity is computed FOR -- the advance may
-    // only place a share into that material
+    // the material each cell's velocity is computed for, because the advance
+    // may only place a share into that material
     std::vector<int> velMat(fill_.size(), static_cast<int>(Material::GAS));
 
     StepReport report;
@@ -574,9 +576,9 @@ public:
     for (int d = 0; d < D; ++d)
       sites *= static_cast<size_t>(dims[d]);
 
-    // Only the interface band can hold surface cells: outside it the area is
-    // provably zero, and the loop below would reject every cell anyway --
-    // after paying the stencil for each. One linear pass buys the skip.
+    // Only the interface band can hold surface cells. Outside it the area is
+    // provably zero, and the loop below would reject every cell anyway, after
+    // paying the stencil for each. One linear pass buys the skip.
     const auto band = advance_.interfaceBand(fill_);
 
     // Each cell's coverage solve is independent of every other, so this runs
@@ -597,8 +599,8 @@ public:
       // A cell has to hold enough interface to be a surface. Flux density is
       // a rate over an area, so a cell with a sliver of area divides a small
       // number by a smaller one and reports a flux far above anything
-      // incident -- which the chemistry then believes. On silane that put a
-      // cell at 2.5 nm/s against a blanket rate of 0.07.
+      // incident, which would then enter the chemistry. On silane such a
+      // cell moves at 2.5 nm/s against a blanket rate of 0.07.
       const NumericType area = advance_.interfaceArea(fill_, idx);
       if (area <= minimumArea_)
         continue;
@@ -642,132 +644,16 @@ public:
     else
       report.minVelocity = report.maxVelocity = 0;
 
-    // Diagnostic (env-guarded, first step only): the band of one column, cell
-    // by cell. Per-cell flux is deposit/interfaceArea, so a sliver cell
-    // reports a flux far above anything incident; this prints what each cell
-    // actually believed, and the area-weighted mean the advance will act on.
-    if (std::getenv("VOXEL_DUMP_BAND")) {
-      static int dumpStep = 0;
-      {
-        ++dumpStep;
-        const int ic = dims[0] / 2;
-        std::cout << "# --- step " << dumpStep << " ---\n";
-        std::cout << "# band dump, column i=" << ic
-                  << "   (area in units of faceArea=" << std::pow(lattice_.gridDelta(), D - 1)
-                  << ", minimumArea=" << minimumArea_ << ")\n";
-        std::cout << "#   k     fill      area   area/face";
-        for (size_t g = 0; g < nGas; ++g)
-          if (!gamma[g].empty()) std::cout << "   gamma[" << g << "]";
-        for (size_t c = 0; c < nCov; ++c) std::cout << "   theta[" << c << "]";
-        std::cout << "    velocity\n";
-        const NumericType faceA = std::pow(lattice_.gridDelta(), D - 1);
-        NumericType sumVA = 0, sumA = 0;
-        for (int k = dims[D - 1] - 1; k >= 0; --k) {
-          std::array<int, D> idx{};
-          idx[0] = ic; idx[D - 1] = k;
-          const int id = lattice_.cellId(idx);
-          if (id < 0 || !band[id]) continue;
-          const NumericType a = advance_.interfaceArea(fill_, idx);
-          if (a <= NumericType(0)) continue;
-          std::cout << "  " << std::setw(4) << k << std::fixed
-                    << std::setprecision(4) << std::setw(9) << fill_[id]
-                    << std::setw(10) << a << std::setw(12) << a / faceA;
-          for (size_t g = 0; g < nGas; ++g)
-            if (!gamma[g].empty())
-              std::cout << std::setw(11) << gamma[g][id];
-          for (size_t c = 0; c < nCov; ++c)
-            std::cout << std::setw(11) << theta[id][c];
-          std::cout << std::setw(12) << velocity[id];
-          if (a <= minimumArea_) std::cout << "  <-- below minimumArea";
-          std::cout << "\n";
-          if (a > minimumArea_) { sumVA += velocity[id] * a; sumA += a; }
-        }
-        std::cout << "# area-weighted mean velocity = "
-                  << (sumA ? sumVA / sumA : 0) << "   (sum area/face = "
-                  << sumA / faceA << ")\n";
-        // Every band cell, so Monte-Carlo noise averages down: the traced
-        // flux per channel against what the mechanism says is incident.
-        {
-          std::vector<NumericType> gsum(nGas, 0);
-          NumericType asum = 0;
-          for (long long f2 = 0; f2 < static_cast<long long>(sites); ++f2) {
-            std::array<int, D> jd{}; size_t rr = static_cast<size_t>(f2);
-            for (int d = 0; d < D; ++d) {
-              jd[d] = static_cast<int>(rr % static_cast<size_t>(dims[d]));
-              rr /= static_cast<size_t>(dims[d]);
-            }
-            const int jid = lattice_.cellId(jd);
-            if (jid < 0 || !band[jid]) continue;
-            const NumericType a2 = advance_.interfaceArea(fill_, jd);
-            if (a2 <= minimumArea_) continue;
-            asum += a2;
-            for (size_t g = 0; g < nGas; ++g)
-              if (!gamma[g].empty()) gsum[g] += gamma[g][jid] * a2;
-          }
-          const auto ref = mech_.sourceFluxes(
-              MaterialMap::mapToMaterial(effectiveMaterial_[lattice_.cellId(
-                  std::array<int, D>{})] ));
-          // The coverage the mechanism WOULD reach on the analytic incident
-          // fluxes, against the mean coverage the band actually holds. The
-          // rate is linear in theta for the ion-enhanced channel, so a bias
-          // here lands straight in the velocity.
-          {
-            std::vector<NumericType> tsum(nCov, 0);
-            NumericType asum2 = 0;
-            for (long long f3 = 0; f3 < static_cast<long long>(sites); ++f3) {
-              std::array<int, D> jd{}; size_t rr = static_cast<size_t>(f3);
-              for (int d = 0; d < D; ++d) {
-                jd[d] = static_cast<int>(rr % static_cast<size_t>(dims[d]));
-                rr /= static_cast<size_t>(dims[d]);
-              }
-              const int jid = lattice_.cellId(jd);
-              if (jid < 0 || !band[jid]) continue;
-              const NumericType a3 = advance_.interfaceArea(fill_, jd);
-              if (a3 <= minimumArea_) continue;
-              asum2 += a3;
-              for (size_t c = 0; c < nCov; ++c) tsum[c] += theta[jid][c] * a3;
-            }
-            const Material m0 = MaterialMap::mapToMaterial(
-                effectiveMaterial_[lattice_.cellId(std::array<int, D>{})]);
-            auto refG = mech_.sourceFluxes(m0);
-            const auto refK = mech_.rateConstantsFor(m0);
-            std::vector<NumericType> refT(nCov, 0);
-            mech_.solveCoverages(refG, refK, refT, coverageIterations_,
-                                 coverageTolerance_);
-            std::cout << "# coverage: band mean vs analytic steady state\n";
-            for (size_t c = 0; c < nCov; ++c) {
-              const NumericType m = asum2 ? tsum[c] / asum2 : 0;
-              std::cout << "#   theta[" << c << "] band " << std::setw(11) << m
-                        << "   analytic " << std::setw(11) << refT[c]
-                        << "   ratio " << std::setw(9)
-                        << (refT[c] != 0 ? m / refT[c] : 0) << "\n";
-            }
-            std::cout << "#   velocity(analytic gamma, analytic theta) = "
-                      << mech_.growthRate(refG, refK, refT, m0) << "\n";
-          }
-          std::cout << "# mean traced flux vs mechanism incident:\n";
-          for (size_t g = 0; g < nGas; ++g) {
-            if (gamma[g].empty()) continue;
-            const NumericType m = asum ? gsum[g] / asum : 0;
-            std::cout << "#   gamma[" << g << "] traced " << std::setw(12) << m
-                      << "   analytic " << std::setw(12) << ref[g]
-                      << "   ratio " << std::setw(9)
-                      << (ref[g] != 0 ? m / ref[g] : 0) << "\n";
-          }
-        }
-      }
-    }
-
     const auto tChemistry = std::chrono::steady_clock::now();
     const auto moved = advance_.apply(fill_, velocity, dt, &material_,
                                       static_cast<int>(Material::GAS), &velMat);
     const auto tAdvance = std::chrono::steady_clock::now();
-    // AFTER the advance, so the labels always describe the fill that exists:
-    // refreshed before the trace instead, the final step's advance leaves
-    // emptied cells still labelled solid in anything written afterwards --
-    // which is how a Material view came to show un-etched matter over
-    // fractions that had left. The first step's trace is covered by the
-    // resolution the constructor runs.
+    // AFTER the advance, so the labels always describe the fill that exists.
+    // Refreshed before the trace instead, the final step's advance would leave
+    // emptied cells still labelled solid in anything written afterwards, and a
+    // Material view would show un-etched matter over fractions that have
+    // left. The first step's trace is covered by the resolution the
+    // constructor runs.
     refreshMaterials();
     const auto tRelabel = std::chrono::steady_clock::now();
     using Sec = std::chrono::duration<double>;

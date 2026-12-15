@@ -54,6 +54,7 @@
 #include <models/psCF4ArEtching.hpp>
 #include <models/psSurfaceChemistry.hpp>
 #include <models/psVoxelProcess.hpp>
+#include <models/psVoxelPMCModel.hpp>
 #include <models/psCF4O2Etching.hpp>
 #include <models/psCSVFileProcess.hpp>
 #include <models/psDirectionalProcess.hpp>
@@ -412,7 +413,9 @@ template <int D> void bindApi(py::module &module) {
            &viennacs::DenseCellSet<T, D>::addFillingFractionInMaterial,
            "Add to the filling fraction for cell which contains given point "
            "only if the cell has the specified material ID.")
-      .def("writeVTU", &viennacs::DenseCellSet<T, D>::writeVTU,
+      .def("writeVTU",
+           py::overload_cast<const std::string &>(
+               &viennacs::DenseCellSet<T, D>::writeVTU),
            "Write the cell set as .vtu file")
       .def("writeCellSetData", &viennacs::DenseCellSet<T, D>::writeCellSetData,
            "Save cell set data in simple text format.")
@@ -948,7 +951,14 @@ template <int D> void bindApi(py::module &module) {
            py::arg("mechanism"))
       .def("setMechanism", &SurfaceChemistry<T, D>::setMechanism)
       .def("getMechanism", &SurfaceChemistry<T, D>::getMechanism,
-           py::return_value_policy::reference);
+           py::return_value_policy::reference)
+      // coverages advanced in time from a bare surface instead of the steady state
+      .def("setTransientCoverages",
+           &SurfaceChemistry<T, D>::setTransientCoverages, py::arg("on"))
+      // fluxes per traced species and coverages at the surface points, last update
+      .def("fluxFieldLabels", &SurfaceChemistry<T, D>::fluxFieldLabels)
+      .def("fluxFields", &SurfaceChemistry<T, D>::fluxFields)
+      .def("fluxFieldCoords", &SurfaceChemistry<T, D>::fluxFieldCoords);
 
   // The voxel arm: the same mechanism on a cell set instead of a level set.
   {
@@ -994,6 +1004,21 @@ template <int D> void bindApi(py::module &module) {
         .def("gridDelta", &VP::gridDelta)
         .def("cellId", &VP::cellId, py::arg("index"));
   }
+
+  // THE CELL SET as a process model (VoxelPMCModel): the parameters
+  // (VoxelPMCParameters) in, run by Process through its own strategy
+  // (CellSetStrategy) for the process duration; the result in the domain
+  py::class_<VoxelPMCModel<T, D>, SmartPointer<VoxelPMCModel<T, D>>>(
+      module, "VoxelPMCModel", processModelBase)
+      .def(py::init(&SmartPointer<VoxelPMCModel<T, D>>::template New<
+                    const VoxelPMCParameters<T> &>),
+           py::arg("parameters"))
+      .def("getParameters", &VoxelPMCModel<T, D>::getParameters,
+           py::return_value_policy::copy)
+      .def("getCellSet", &VoxelPMCModel<T, D>::getCellSet,
+           "The cells of the last run (FillingFraction and Material).")
+      .def("getSteps", &VoxelPMCModel<T, D>::getSteps,
+           "The steps of the last run.");
 
   // Fluorocarbon Etching
   py::class_<FluorocarbonEtching<T, D>,

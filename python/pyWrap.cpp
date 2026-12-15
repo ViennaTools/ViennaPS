@@ -48,7 +48,7 @@ PYBIND11_MODULE(VIENNAPS_MODULE_NAME, module) {
 
   // Logger
   py::class_<Logger, SmartPointer<Logger>>(module, "Logger", py::module_local())
-      .def_static("setLogLevel", &Logger::setLogLevel)
+      .def_static("setLogLevel", py::overload_cast<LogLevel>(&Logger::setLogLevel))
       .def_static("getLogLevel", &Logger::getLogLevel)
       .def_static("setLogFile", &Logger::setLogFile)
       .def_static("appendToLogFile", &Logger::appendToLogFile)
@@ -716,6 +716,166 @@ PYBIND11_MODULE(VIENNAPS_MODULE_NAME, module) {
            py::arg("reactionIndex"), py::arg("solidIndex"), py::arg("atoms"),
            "Atoms of a given solid added (or, negative, removed) per event.");
 
+  // THE CELL SET's parameters (VoxelPMCParameters, models/psVoxelPMCParameters.hpp),
+  // the one way to set the cell set up. The process model that takes them is
+  // VoxelPMCModel (d2, d3).
+  {
+    using P = VoxelPMCParameters<T>;
+    py::native_enum<P::Chemistry>(module, "VoxelPMCChemistry", "enum.IntEnum")
+        .value("Cascade", P::Chemistry::Cascade)
+        .value("SingleSpecies", P::Chemistry::SingleSpecies)
+        .value("Deposition", P::Chemistry::Deposition)
+        .value("SilaneCVD", P::Chemistry::SilaneCVD)
+        .value("Mechanism", P::Chemistry::Mechanism)
+        .value("Fluorocarbon", P::Chemistry::Fluorocarbon)
+        .finalize();
+    py::class_<P::CascadeType>(module, "VoxelPMCParametersCascade")
+        .def(py::init<>())
+        .def_readwrite("steps", &P::CascadeType::steps)
+        .def_readwrite("probability", &P::CascadeType::probability)
+        .def_readwrite("ionEnhancedStepFull", &P::CascadeType::ionEnhancedStepFull)
+        .def_readwrite("ionEnhancedAngularLaw", &P::CascadeType::ionEnhancedAngularLaw)
+        .def_readwrite("sputterAngularLaw", &P::CascadeType::sputterAngularLaw)
+        .def_readwrite("sputterAll", &P::CascadeType::sputterAll);
+    py::class_<P::SingleSpeciesType>(module, "VoxelPMCParametersSingleSpecies")
+        .def(py::init<>())
+        .def_readwrite("sticking", &P::SingleSpeciesType::sticking)
+        .def_readwrite("atoms", &P::SingleSpeciesType::atoms)
+        .def_readwrite("reactionProbability", &P::SingleSpeciesType::reactionProbability);
+    py::class_<P::DepositionType>(module, "VoxelPMCParametersDeposition")
+        .def(py::init<>())
+        .def_readwrite("sticking", &P::DepositionType::sticking);
+    py::class_<P::CVDType>(module, "VoxelPMCParametersCVD")
+        .def(py::init<>())
+        .def_readwrite("sticking", &P::CVDType::sticking)
+        .def_readwrite("k1", &P::CVDType::k1)
+        .def_readwrite("k2", &P::CVDType::k2)
+        .def_readwrite("mixing", &P::CVDType::mixing);
+    py::class_<P::MechanismType>(module, "VoxelPMCParametersMechanism")
+        .def(py::init<>())
+        // a copy of the mechanism goes in, and a copy comes out (None if unset)
+        .def_property(
+            "mechanism",
+            [](const P::MechanismType &m) -> py::object {
+              if (!m.mechanism)
+                return py::none();
+              return py::cast(ChemicalMechanism<T>(*m.mechanism));
+            },
+            [](P::MechanismType &m, const ChemicalMechanism<T> &mech) {
+              m.mechanism = std::make_shared<const ChemicalMechanism<T>>(mech);
+            })
+        .def_readwrite("radiiNm", &P::MechanismType::radiiNm)
+        .def_readwrite("traceThermalProducts",
+                       &P::MechanismType::traceThermalProducts);
+    py::class_<P::FluorocarbonType>(module, "VoxelPMCParametersFluorocarbon")
+        .def(py::init<>())
+        .def_readwrite("fluxCF2", &P::FluorocarbonType::fluxCF2)
+        .def_readwrite("fluxCF", &P::FluorocarbonType::fluxCF)
+        .def_readwrite("fluxC2F3", &P::FluorocarbonType::fluxC2F3)
+        .def_readwrite("fluxC2F4", &P::FluorocarbonType::fluxC2F4)
+        .def_readwrite("fluxF", &P::FluorocarbonType::fluxF)
+        .def_readwrite("fluxCF3p", &P::FluorocarbonType::fluxCF3p)
+        .def_readwrite("fluxCF2p", &P::FluorocarbonType::fluxCF2p)
+        .def_readwrite("fluxC2F4p", &P::FluorocarbonType::fluxC2F4p)
+        .def_readwrite("fluxC2F5p", &P::FluorocarbonType::fluxC2F5p)
+        .def_readwrite("fluxArp", &P::FluorocarbonType::fluxArp)
+        .def_readwrite("fluxPoly", &P::FluorocarbonType::fluxPoly)
+        .def_readwrite("fluxIon", &P::FluorocarbonType::fluxIon)
+        .def_readwrite("fullTable", &P::FluorocarbonType::fullTable)
+        .def_readwrite("stickOx", &P::FluorocarbonType::stickOx)
+        .def_readwrite("stickPoly", &P::FluorocarbonType::stickPoly)
+        .def_readwrite("stickAct", &P::FluorocarbonType::stickAct)
+        .def_readwrite("kAct", &P::FluorocarbonType::kAct)
+        .def_readwrite("Ec", &P::FluorocarbonType::Ec)
+        .def_readwrite("pFPoly", &P::FluorocarbonType::pFPoly)
+        .def_readwrite("pSputterP", &P::FluorocarbonType::pSputterP)
+        .def_readwrite("pPolyWafer", &P::FluorocarbonType::pPolyWafer)
+        .def_readwrite("pPassivate", &P::FluorocarbonType::pPassivate)
+        .def_readwrite("pChemSputter", &P::FluorocarbonType::pChemSputter)
+        .def_readwrite("pDissociate", &P::FluorocarbonType::pDissociate)
+        .def_readwrite("pFluor1", &P::FluorocarbonType::pFluor1)
+        .def_readwrite("pFluor2", &P::FluorocarbonType::pFluor2)
+        .def_readwrite("rhoSi", &P::FluorocarbonType::rhoSi)
+        .def_readwrite("Er", &P::FluorocarbonType::Er)
+        .def_readwrite("Eth", &P::FluorocarbonType::Eth)
+        .def_readwrite("meanEnergy", &P::FluorocarbonType::meanEnergy)
+        .def_readwrite("sigmaEnergy", &P::FluorocarbonType::sigmaEnergy)
+        .def_readwrite("monolayer", &P::FluorocarbonType::monolayer)
+        .def_readwrite("rangePerEv", &P::FluorocarbonType::rangePerEv)
+        .def_readwrite("neutralRange", &P::FluorocarbonType::neutralRange)
+        .def_readwrite("rhoPoly", &P::FluorocarbonType::rhoPoly)
+        .def_readwrite("rhoOxide", &P::FluorocarbonType::rhoOxide);
+    py::class_<P::RunType>(module, "VoxelPMCParametersRun")
+        .def(py::init<>())
+        .def_readwrite("timeStep", &P::RunType::timeStep)
+        .def_readwrite("depthBelow", &P::RunType::depthBelow)
+        .def_readwrite("coverAbove", &P::RunType::coverAbove);
+    py::class_<P::GPUType>(module, "VoxelPMCParametersGPU")
+        .def(py::init<>())
+        .def_readwrite("use", &P::GPUType::use)
+        .def_readwrite("drainMin", &P::GPUType::drainMin)
+        .def_readwrite("fitTable", &P::GPUType::fitTable)
+        .def_readwrite("mirrorStripRatio", &P::GPUType::mirrorStripRatio)
+        .def_readwrite("mirrorStripCap", &P::GPUType::mirrorStripCap);
+    py::class_<P::DiagnosticsType>(module, "VoxelPMCParametersDiagnostics")
+        .def(py::init<>())
+        .def_readwrite("freezeSurface", &P::DiagnosticsType::freezeSurface)
+        .def_readwrite("hitTally", &P::DiagnosticsType::hitTally)
+        .def_readwrite("incrementalCheck", &P::DiagnosticsType::incrementalCheck)
+        .def_readwrite("gpuProfile", &P::DiagnosticsType::gpuProfile);
+    py::class_<P>(module, "VoxelPMCParameters")
+        .def(py::init<>())
+        .def_readwrite("chemistry", &P::chemistry)
+        .def_readwrite("fluxF", &P::fluxF)
+        .def_readwrite("fluxO", &P::fluxO)
+        .def_readwrite("fluxIon", &P::fluxIon)
+        .def_readwrite("stickF", &P::stickF)
+        .def_readwrite("stickO", &P::stickO)
+        .def_readwrite("kSigma", &P::kSigma)
+        .def_readwrite("betaSigma", &P::betaSigma)
+        .def_readwrite("rho", &P::rho)
+        .def_readwrite("meanEnergy", &P::meanEnergy)
+        .def_readwrite("sigmaEnergy", &P::sigmaEnergy)
+        .def_readwrite("cosinePowerNeutral", &P::cosinePowerNeutral)
+        .def_readwrite("cosinePowerIon", &P::cosinePowerIon)
+        .def_readwrite("A_sp", &P::A_sp)
+        .def_readwrite("Eth_sp", &P::Eth_sp)
+        .def_readwrite("B_sp", &P::B_sp)
+        .def_readwrite("A_ie", &P::A_ie)
+        .def_readwrite("Eth_ie", &P::Eth_ie)
+        .def_readwrite("A_p", &P::A_p)
+        .def_readwrite("Eth_p", &P::Eth_p)
+        .def_readwrite("sigma0", &P::sigma0)
+        .def_readwrite("thetaRMin", &P::thetaRMin)
+        .def_readwrite("thetaRMax", &P::thetaRMax)
+        .def_readwrite("minAngle", &P::minAngle)
+        .def_readwrite("inflectAngle", &P::inflectAngle)
+        .def_readwrite("n_l", &P::n_l)
+        .def_readwrite("Cascade", &P::Cascade)
+        .def_readwrite("SingleSpecies", &P::SingleSpecies)
+        .def_readwrite("Deposition", &P::Deposition)
+        .def_readwrite("CVD", &P::CVD)
+        .def_readwrite("Mechanism", &P::Mechanism)
+        .def_readwrite("Fluorocarbon", &P::Fluorocarbon)
+        .def_readwrite("Run", &P::Run)
+        .def_readwrite("growthReach", &P::growthReach)
+        .def_readwrite("particleSize", &P::particleSize)
+        .def_readwrite("radiusF", &P::radiusF)
+        .def_readwrite("radiusO", &P::radiusO)
+        .def_readwrite("ionTiltAngle", &P::ionTiltAngle)
+        .def_readwrite("slice2D", &P::slice2D)
+        .def_readwrite("seed", &P::seed)
+        .def_readwrite("ionWeight", &P::ionWeight)
+        .def_readwrite("hopWeights", &P::hopWeights)
+        .def_readwrite("maxBounce", &P::maxBounce)
+        .def_readwrite("emitClear", &P::emitClear)
+        .def_readwrite("maxSideTravel", &P::maxSideTravel)
+        .def_readwrite("threads", &P::threads)
+        .def_readwrite("carrySegments", &P::carrySegments)
+        .def_readwrite("GPU", &P::GPU)
+        .def_readwrite("Diagnostics", &P::Diagnostics);
+  }
+
   // Fluorocarbon Parameters
   py::class_<FluorocarbonParameters<T>::MaterialParameters>(
       module, "FluorocarbonMaterialParameters")
@@ -865,11 +1025,11 @@ PYBIND11_MODULE(VIENNAPS_MODULE_NAME, module) {
              viennacs::NormalEstimator::FillGradientYoungs)
       .finalize();
 
-  py::native_enum<viennacs::TraversalEngine>(module, "TraversalEngine",
+  py::native_enum<viennaray::TraversalEngine>(module, "TraversalEngine",
                                              "enum.IntEnum")
-      .value("GridDDA", viennacs::TraversalEngine::GridDDA)
-      .value("EmbreeBVH", viennacs::TraversalEngine::EmbreeBVH)
-      .value("Hybrid", viennacs::TraversalEngine::Hybrid)
+      .value("GridDDA", viennaray::TraversalEngine::GridDDA)
+      .value("EmbreeBVH", viennaray::TraversalEngine::EmbreeBVH)
+      .value("Hybrid", viennaray::TraversalEngine::Hybrid)
       .finalize();
 
   // Flux Engine Type Enum
