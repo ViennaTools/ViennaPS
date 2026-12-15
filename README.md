@@ -165,7 +165,7 @@ If ViennaPS was built with shared libraries and you use ViennaPS in your project
 
 ## GPU Acceleration
 
-ViennaPS supports GPU acceleration for the ray tracing part of the library (since v3.4.0) and for the diffusion solver in the physics-based oxidation model. Both GPU features are still experimental. Details on how to enable GPU functionality can be found in the [documentation](https://viennatools.github.io/ViennaPS/inst/gpu.html).
+ViennaPS supports GPU acceleration for the ray tracing part of the library (since v3.4.0) and, through ViennaLS, for the diffusion solver and the 3-D mechanics solver of the physics-based oxidation model. Both GPU features are still experimental. Details on how to enable GPU functionality can be found in the [documentation](https://viennatools.github.io/ViennaPS/inst/gpu.html).
 
 ## Basic Examples
 

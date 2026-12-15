@@ -81,7 +81,10 @@ int main(int argc, char **argv) {
                                            "maskPoissonRatio",
                                            "maskViscosity",
                                            "maskShearActivationVolume",
-                                           "maskIntrinsicStress"};
+                                           "maskIntrinsicStress",
+                                           "diffusionCompressionOnly",
+                                           "thinOxideRegime",
+                                           "oxideViscosity"};
   for (const auto &entry : params.m)
     if (knownKeys.count(entry.first) == 0)
       log.addWarning("Unknown config key '" + entry.first + "' ignored.")
@@ -151,6 +154,19 @@ int main(int argc, char **argv) {
   model->setCouplingIterations(params.get<unsigned>("couplingIterations"));
   model->setCouplingTolerance(params.get("couplingTolerance"));
   model->setGpuMode(params.get<std::string>("useGpu", "cpu"));
+  // Without these keys the model defaults hold.  diffusionCompressionOnly: 1 =
+  // the diffusivity law only under compression (the default), 0 = on both
+  // signs.  thinOxideRegime: 1 = Massoud thin-regime term in dry O2.
+  // oxideViscosity: low-stress oxide viscosity (Pa hr) at the process
+  // temperature, <= 0 = the Arrhenius law.
+  if (params.contains("diffusionCompressionOnly"))
+    model->setDiffusionCompressionOnly(
+        params.get<int>("diffusionCompressionOnly") != 0);
+  if (params.contains("thinOxideRegime"))
+    model->setThinOxideRegime(params.get<int>("thinOxideRegime") != 0);
+  if (params.contains("oxideViscosity") &&
+      params.get("oxideViscosity") > NumericType(0))
+    model->setOxideViscosity(params.get("oxideViscosity"));
 
   // Nitride: elastic with Maxwell creep.  maskYoungModulus <= 0 and
   // maskViscosity / maskShearActivationVolume < 0 take the Si3N4 preset at

@@ -125,8 +125,8 @@ void testLocosOxidationPreservesLayers() {
                  ps::Material::Si3N4)
 }
 
-void testDealGroveEstimateDryHighT() {
-  // T = 1000 °C ≥ 950 °C → high-T dry regime: Ea(B/A) = 2.00 eV, BoA0 = 3.71e6
+void testDealGroveEstimateDry1000C() {
+  // Dry: one law at all temperatures, Ea(B/A) = 2.00 eV, BoA0(100) = 3.71e6
   auto model = ps::SmartPointer<ps::Oxidation<T, D>>::New();
   model->setTemperature(1000.);
   model->setTime(0.5);
@@ -146,25 +146,34 @@ void testDealGroveEstimateDryHighT() {
   VC_TEST_ASSERT(thickness > 0.)
 }
 
-void testDealGroveEstimateDryLowT() {
-  // T = 900 °C < 950 °C → low-T dry regime: Ea(B/A) = 2.30 eV, BoA0 = 3.46e7
-  auto model = ps::SmartPointer<ps::Oxidation<T, D>>::New();
-  model->setTemperature(900.);
-  model->setTime(0.5);
-  model->setOxidant(ps::OxidantType::DRY);
-  model->setPressure(1.);
-  model->setOrientation(ps::SiliconOrientation::Si100);
-  const T thickness = model->estimatePlanarOxideThickness();
+void testDealGroveEstimateDry900C() {
+  // The same dry law below 950 °C: Ea(B/A) = 2.00 eV, BoA0(100) = 3.71e6
+  auto estimate = [](T temperature) {
+    auto model = ps::SmartPointer<ps::Oxidation<T, D>>::New();
+    model->setTemperature(temperature);
+    model->setTime(0.5);
+    model->setOxidant(ps::OxidantType::DRY);
+    model->setPressure(1.);
+    model->setOrientation(ps::SiliconOrientation::Si100);
+    return model->estimatePlanarOxideThickness();
+  };
+  const T thickness = estimate(900.);
 
   const T kB = 8.617333e-5;
   const T T_K = 1173.15;
   const T B = 772. * std::exp(-1.23 / (kB * T_K));
-  const T BoA = 3.46e7 * std::exp(-2.30 / (kB * T_K));
+  const T BoA = 3.71e6 * std::exp(-2.00 / (kB * T_K));
   const T A = B / BoA;
   const T expected = (std::sqrt(A * A + 4. * B * 0.5) - A) / 2.;
 
   VC_TEST_ASSERT_ISCLOSE(thickness, expected, 1.e-12)
   VC_TEST_ASSERT(thickness > 0.)
+
+  // No break in the dry law at 950 °C: 0.02 K apart, the estimates differ
+  // by far less than 1e-3 (a break would change B/A by a factor ~2).
+  const T below = estimate(949.99);
+  const T above = estimate(950.01);
+  VC_TEST_ASSERT(std::abs(above - below) < 1e-3 * below)
 }
 
 // Verify that the Si110 and Si111 B/A scale factors relative to Si100
@@ -335,8 +344,8 @@ void testStartupUnderMask() {
 
 int main() {
   testDealGroveEstimateWet1000C();
-  testDealGroveEstimateDryHighT();
-  testDealGroveEstimateDryLowT();
+  testDealGroveEstimateDry1000C();
+  testDealGroveEstimateDry900C();
   testOrientationRatios();
   testOxidationCallbackCreatesNativeOxide();
   testLocosOxidationPreservesLayers();

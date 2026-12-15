@@ -1567,6 +1567,11 @@ template <int D> void bindApi(py::module &module) {
            "Duration of each explicit time step in hours. Default: time/20.")
       .def("setCFLFactor", &Oxidation<T, D>::setCFLFactor, py::arg("factor"),
            "Courant number for CFL-limited internal stepping (default 0.499).")
+      .def("setZeroThicknessStepBound",
+           &Oxidation<T, D>::setZeroThicknessStepBound, py::arg("enable"),
+           "Bound every internal step by the CFL step of the oxide surface "
+           "speed over an oxide of zero thickness, the step bound of the "
+           "program before the adaptive step (default false).")
       .def("setInitialOxideThickness",
            &Oxidation<T, D>::setInitialOxideThickness, py::arg("thicknessUm"),
            "Oxide on bare silicon at t = 0 in µm (used when no SiO2 layer "
@@ -1574,7 +1579,9 @@ template <int D> void bindApi(py::module &module) {
            "cells first grows by 1-D Deal-Grove until resolved; an impermeable "
            "mask blocks it.")
       .def("setTransferCoefficient", &Oxidation<T, D>::setTransferCoefficient,
-           py::arg("coefficient"), "Gas-transfer coefficient in µm/hr.")
+           py::arg("coefficient"),
+           "Gas-transfer coefficient in µm/hr; < 0 = the value of the ViennaLS "
+           "presets, as in OxidationPresets.dealGroveParameters (default).")
       .def("setRegrid", &Oxidation<T, D>::setRegrid, py::arg("coarseDelta"),
            py::arg("factor") = 2.0,
            "One-shot persistent regrid: coarsen the whole level-set stack to "
@@ -1590,8 +1597,8 @@ template <int D> void bindApi(py::module &module) {
            "carried by the oxide. Exact for a full-width mask.")
       .def("setDealGroveRates", &Oxidation<T, D>::setDealGroveRates,
            py::arg("B"), py::arg("BoA"),
-           "Override Deal-Grove B (um^2/hr) and B/A (um/hr); 0 = Arrhenius "
-           "table.")
+           "Override Deal-Grove B (um^2/hr) and B/A (um/hr); 0 = the rate law "
+           "of the ViennaLS preset (OxidationPresets.dealGroveRates).")
       .def("setMaskPermeabilityRatio",
            &Oxidation<T, D>::setMaskPermeabilityRatio,
            py::arg("permeability_ratio"),
@@ -1609,7 +1616,7 @@ template <int D> void bindApi(py::module &module) {
       .def("setReactionActivationVolume",
            &Oxidation<T, D>::setReactionActivationVolume, py::arg("volume"),
            "Activation volume of the interface reaction on the normal stress "
-           "(m³). Default 2.5e-29 (25 Å³).")
+           "(m³); < 0 = the ViennaLS preset (default), 1e-29 (10 Å³).")
       .def("setShearActivationVolume",
            &Oxidation<T, D>::setShearActivationVolume, py::arg("volume"),
            "Stress-dependent oxide viscosity: shear activation volume (m³); "
@@ -1617,19 +1624,27 @@ template <int D> void bindApi(py::module &module) {
       .def("setOxideViscosity", &Oxidation<T, D>::setOxideViscosity,
            py::arg("viscosity"),
            "Low-stress oxide viscosity (Pa hr) at the process temperature in "
-           "place of the Arrhenius law; <= 0 = that law (default).")
+           "place of the viscosity law of the ViennaLS preset "
+           "(OxidationPresets.oxideViscosity); <= 0 = that law (default).")
       .def("setOxideShearModulus", &Oxidation<T, D>::setOxideShearModulus,
            py::arg("modulus"),
            "Shear modulus (Pa) of the Maxwell oxide; 0 = purely viscous "
            "oxide, < 0 = the preset 3e10 Pa (default).")
       .def("setDiffusionActivationVolume",
            &Oxidation<T, D>::setDiffusionActivationVolume, py::arg("volume"),
-           "Activation volume of the oxide diffusivity on the pressure (m³). "
-           "Default 4e-29 (40 Å³).")
+           "Activation volume of the oxide diffusivity on the pressure (m³); "
+           "< 0 = the ViennaLS preset for the oxidant (default): 2.55e-29 "
+           "(25.5 Å³) dry, 4.2e-29 (42 Å³) wet.")
       .def("setDiffusionCompressionOnly",
            &Oxidation<T, D>::setDiffusionCompressionOnly, py::arg("enable"),
            "Diffusivity stress law only under compression (tension leaves D "
-           "unchanged). Default false (both signs).")
+           "unchanged). Default: the ViennaLS preset, true; False = both signs.")
+      .def("setFrontZoneWidth", &Oxidation<T, D>::setFrontZoneWidth,
+           py::arg("width"),
+           "Conversion zone at the Si front (um): the new oxide sheds the "
+           "in-plane part of its expansion there and takes the Eyring "
+           "viscosity at that rate, with a tanh profile of the degree of "
+           "conversion. Default 0.001 (1 nm); 0 = no zone.")
       .def("setThinOxideRegime", &Oxidation<T, D>::setThinOxideRegime,
            py::arg("enable"),
            "Massoud thin-regime growth-rate enhancement in dry O2 (Massoud, "

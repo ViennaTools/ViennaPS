@@ -7,9 +7,9 @@
 /// type, pressure, crystal orientation) instead of raw OxidationParameters.
 ///
 /// Rate constants follow the Deal-Grove model (Deal & Grove, J. Appl. Phys.
-/// 36, 3770 (1965)). The built-in Arrhenius table is the common 1 atm
-/// low-doping silicon table used in process texts and calculators: dry/wet
-/// B and B/A for <100>/<111>, with B/A(111)/B/A(100) = 1.68.
+/// 36, 3770 (1965)). The model laws (rate constants, oxide viscosity,
+/// stress laws, thin-regime term) are those of viennals::OxidationPresets;
+/// this model evaluates them at its process conditions.
 ///
 /// Usage:
 ///   auto model = SmartPointer<Oxidation<T, D>>::New();
@@ -62,20 +62,6 @@ using GpuMode = viennals::GpuMode;
 template <class NumericType, int D>
 class Oxidation : public ProcessModelBase<NumericType, D> {
 
-  // Deal-Grove Arrhenius table.
-  // B  in µm²/hr  (parabolic rate constant; orientation-independent)
-  // B/A in µm/hr  (linear rate constant; orientation-dependent)
-  // Ea in eV
-  // Source: standard Deal-Grove table for 1 atm low-doping silicon.
-  // Units are chosen to match ViennaLS oxidation examples (µm and hours).
-  // <100> dry/wet B/A values are <111> values divided by 1.68.
-  struct DealGroveRow {
-    NumericType B0, EB;     // B  = B0  * exp(-EB  / kT)
-    NumericType BoA0, EBoA; // B/A = BoA0 * exp(-EBoA / kT)
-  };
-
-  static constexpr NumericType kB_ = NumericType(8.617333e-5); // eV/K
-
   // settings
   NumericType temperature_ = 1000.;
   NumericType time_ = 1.;
@@ -97,37 +83,46 @@ class Oxidation : public ProcessModelBase<NumericType, D> {
   // Step estimate (hr) at the end of the last apply, the CFL step of its
   // last substep's speeds; the next apply of this model starts from it.
   NumericType carriedStepEstimate_ = NumericType(0);
+  // Optional step bound of the program before the adaptive step, see
+  // setZeroThicknessStepBound.
+  bool zeroThicknessStepBound_ = false;
   NumericType initialOxideThickness_ = NumericType(0.002); // µm (2 nm)
   // The 2-D solve needs the oxide to span this many grid cells: diffusion and
   // mechanics live on the grid points between the Si and the oxide surface.
   // Every validated run started from three (Drob 2025: 1.8 nm on 0.6 nm,
   // Senez 1996: 15 nm on 5 nm, Kao 1987: 30 nm on 10 nm).
   static constexpr NumericType resolvedOxideCells_ = NumericType(3);
-  NumericType transferCoefficient_ = NumericType(100);
+  // Gas transfer coefficient h in µm/hr; < 0 = the ViennaLS value
+  // (viennals::OxidationPresets::gasTransferCoefficient).
+  NumericType transferCoefficient_ = NumericType(-1);
   // Meshed mask diffusion: gamma = D_SiO2/D_mask.  The mask body joins the
   // oxidant diffusion solve with D/gamma; its resistance follows the actual
   // level-set geometry.  0 = impermeable mask (upstream default).
   NumericType maskBarrierPermeabilityRatio_ = NumericType(0);
   bool maskBarrierOnly_ = false;
-  NumericType rateB_override_ = NumericType(0);   // 0 = use Arrhenius table
-  NumericType rateBoA_override_ = NumericType(0); // 0 = use Arrhenius table
+  NumericType rateB_override_ = NumericType(0);   // 0 = the ViennaLS law
+  NumericType rateBoA_override_ = NumericType(0); // 0 = the ViennaLS law
   // Stress-dependent oxidation kinetics (Kao 1988, Senez 1996): the
   // interface normal stress retards the reaction (V_k), the pressure retards
-  // oxidant diffusion (V_D).  Calibrated on the Kao et al. 1987
-  // cylinder data together with the Arrhenius viscosity below (rms 0.065 in
-  // t_curved/t_flat over 81 points, wet 800-1200 °C and dry 900-1200 °C):
-  // V_k = 25 Å³ (= Ω_SiO2 − Ω_Si, Kao's value), V_D = 40 Å³.
+  // oxidant diffusion (V_D), and the D law acts only under compression.
+  // Unset (< 0), V_k, V_D and the compression-only switch take the values of
+  // viennals::OxidationPresets::kaoStressLaws for the oxidant, fitted with
+  // the viscosity of viennals::OxidationPresets::oxideViscosity.
   bool stressDependentOxidation_ = true;
-  NumericType reactionActivationVolume_ = NumericType(2.5e-29);
+  NumericType reactionActivationVolume_ = NumericType(-1);
   // Shear activation volume of the stress-dependent oxide viscosity (m^3);
   // < 0 = preset (300 A^3), 0 = linear viscosity.
   NumericType shearActivationVolume_ = NumericType(-1);
-  NumericType diffusionActivationVolume_ = NumericType(4.0e-29);
-  bool diffusionCompressionOnly_ = false;
+  NumericType diffusionActivationVolume_ = NumericType(-1);
+  // < 0 = the preset, 0 = the D law on both signs, 1 = compression only.
+  int diffusionCompressionOnly_ = -1;
+  // Conversion zone at the Si front (um); < 0 = the ViennaLS default
+  // (viennals::OxidationDeformationParameters::frontZoneWidth), 0 = none.
+  NumericType frontZoneWidth_ = NumericType(-1);
   // Massoud thin-regime term (dry O2), see setThinOxideRegime.
   bool thinOxideRegime_ = false;
   // Low-stress oxide viscosity (Pa hr) at the process temperature; <= 0 =
-  // the Arrhenius law in computeDefParams.
+  // viennals::OxidationPresets::oxideViscosity for the oxidant.
   NumericType oxideViscosity_ = NumericType(-1);
   // Shear modulus (Pa) of the Maxwell oxide; < 0 = the preset (3e10 Pa),
   // 0 = purely viscous oxide.
@@ -227,6 +222,16 @@ public:
     cflFactor_ = std::clamp(factor, NumericType(1e-3), NumericType(0.499));
   }
 
+  // Bound every internal step by the CFL step of the oxide surface speed
+  // over an oxide of zero thickness, (alpha - 1) k C* / (N alpha), times the
+  // thin-regime factor k'/k at zero thickness if that term is on.  This was
+  // the step bound of the program before the adaptive step: it bounds the
+  // interface speeds from above and fixes the step on a grid.  Default
+  // false: the step follows the largest interface speed of the last solve.
+  void setZeroThicknessStepBound(bool enable) {
+    zeroThicknessStepBound_ = enable;
+  }
+
   // Oxide on the silicon at t = 0 (µm; default 2 nm native oxide), created
   // when the domain has no SiO2 layer, not under a mask; 0 = bare silicon.
   // An oxide thinner than three grid cells grows by the 1-D Deal-Grove law
@@ -236,6 +241,7 @@ public:
   }
 
   // Gas-transfer coefficient in µm/hr; large values approximate C_s = C*.
+  // < 0 (default) = viennals::OxidationPresets::gasTransferCoefficient.
   void setTransferCoefficient(NumericType coefficient) {
     transferCoefficient_ = coefficient;
   }
@@ -259,7 +265,8 @@ public:
 
   // Override Deal-Grove parabolic rate B (um^2/hr) and linear rate B/A
   // (um/hr), e.g. to match measured kinetics (Drob 2025 p-type substrate).
-  // Pass 0 for either to revert to the built-in Arrhenius table.
+  // Pass 0 for either to revert to the rate laws of
+  // viennals::OxidationPresets::dealGroveRates.
   void setDealGroveRates(NumericType B, NumericType BoA) {
     rateB_override_ = std::max(B, NumericType(0));
     rateBoA_override_ = std::max(BoA, NumericType(0));
@@ -273,7 +280,8 @@ public:
   }
 
   // Stress-coupling activation volume for interface reaction rate (m^3),
-  // acting on the interface normal stress.  Default 2.5e-29 (25 Å³).
+  // acting on the interface normal stress.  < 0 = the ViennaLS preset
+  // (default), 1e-29 (10 Å³).
   void setReactionActivationVolume(NumericType volume) {
     reactionActivationVolume_ = volume;
   }
@@ -286,9 +294,9 @@ public:
   }
 
   // Low-stress oxide viscosity (Pa hr) at the process temperature, used in
-  // place of the Arrhenius law (e.g. Senez et al. 1996, Table II: 2e14 P =
-  // 5.56e9 Pa hr for wet oxide at 1000 C).  <= 0 = the Arrhenius law
-  // (default).
+  // place of the viscosity law of viennals::OxidationPresets::oxideViscosity
+  // (e.g. Senez et al. 1996, Table II: 2e14 P = 5.56e9 Pa hr for wet oxide
+  // at 1000 C).  <= 0 = that law (default).
   void setOxideViscosity(NumericType viscosity) {
     oxideViscosity_ = viscosity;
   }
@@ -300,19 +308,32 @@ public:
   }
 
   // Stress-coupling activation volume for oxide diffusivity (m^3), acting on
-  // the pressure.  Default 4e-29 (40 Å³).
+  // the pressure.  < 0 = the ViennaLS preset for the oxidant (default):
+  // 2.55e-29 (25.5 Å³) dry, 4.2e-29 (42 Å³) wet.
   void setDiffusionActivationVolume(NumericType volume) {
     diffusionActivationVolume_ = volume;
   }
 
   // true: the diffusivity law acts only under compression (p > 0), tension
-  // leaves D unchanged (Senez et al. 1996 Eq. 1). Default false (both signs).
+  // leaves D unchanged (Senez et al. 1996 Eq. 1). Default: the ViennaLS
+  // preset, true; false = the law acts on both signs (tension raises D).
   void setDiffusionCompressionOnly(bool enable) {
-    diffusionCompressionOnly_ = enable;
+    diffusionCompressionOnly_ = enable ? 1 : 0;
+  }
+
+  // Conversion zone at the Si front: width in um of the zone where Si turns
+  // into oxide.  The new oxide sheds the in-plane part of its expansion
+  // there, and the zone takes the Eyring viscosity (setShearActivationVolume)
+  // at that shedding rate, with a tanh profile of the degree of conversion
+  // (viennals::OxidationDeformationParameters::frontZoneWidth).  Default:
+  // the ViennaLS value, 0.001 um (1 nm); 0 = no zone.
+  void setFrontZoneWidth(NumericType width) {
+    frontZoneWidth_ = std::max(width, NumericType(0));
   }
 
   // Thin-regime growth-rate enhancement in dry O2 (Massoud, Plummer and
-  // Irene, J. Electrochem. Soc. 132, 2685 (1985), Eq. [9] with Table I):
+  // Irene, J. Electrochem. Soc. 132, 2685 (1985), Eq. [9] with Table I, the
+  // constants of viennals::OxidationPresets::massoudThinRegime):
   //   dX/dt = B/(2X + A) + C1 exp(-X/L1) + C2 exp(-X/L2),
   // applied as a factor on the surface reaction rate at the local oxide
   // thickness X that makes planar growth follow Eq. [9] exactly
@@ -598,11 +619,16 @@ private:
       return false;
     }
 
-    if (temperature_ < NumericType(700) || temperature_ > NumericType(1200))
+    using Presets = viennals::OxidationPresets;
+    if (temperature_ < NumericType(Presets::dealGroveMinTemperature) ||
+        temperature_ > NumericType(Presets::dealGroveMaxTemperature))
       Logger::getInstance()
-          .addWarning("Oxidation: temperature " + std::to_string(temperature_) +
-                      " °C is outside the calibrated Deal-Grove range "
-                      "[700, 1200] °C — rate constants may be inaccurate.")
+          .addWarning(
+              "Oxidation: temperature " + std::to_string(temperature_) +
+              " °C is outside the calibrated Deal-Grove range [" +
+              std::to_string(int(Presets::dealGroveMinTemperature)) + ", " +
+              std::to_string(int(Presets::dealGroveMaxTemperature)) +
+              "] °C — rate constants may be inaccurate.")
           .print();
 
     validateTolerances();
@@ -684,8 +710,33 @@ private:
     const NumericType coldStartCap = initialTimeStep_ > NumericType(0)
                                          ? initialTimeStep_
                                          : NumericType(0.004);
+    // setZeroThicknessStepBound: the surface speed over an oxide of zero
+    // thickness, with the thin-regime factor of ViennaLS
+    // OxidationDiffusion::thinRegimeFactor at X = 0 (eps = k/h).
+    NumericType zeroThicknessSpeed = NumericType(0);
+    if (zeroThicknessStepBound_) {
+      NumericType factor = NumericType(1);
+      const auto thin = massoudThinRegime();
+      if ((thin.ratio1 > NumericType(0) && thin.length1 > NumericType(0)) ||
+          (thin.ratio2 > NumericType(0) && thin.length2 > NumericType(0))) {
+        const NumericType h = transferCoefficient();
+        const NumericType eps =
+            (h > NumericType(0)) ? rates.BoA / h : NumericType(0);
+        const NumericType q =
+            NumericType(1) / (NumericType(1) + eps) + thin.ratio1 + thin.ratio2;
+        const NumericType denominator = NumericType(1) - q * eps;
+        factor = denominator > q * NumericType(1e-3) ? q / denominator
+                                                     : NumericType(1e3);
+      }
+      zeroThicknessSpeed = maxSurfaceVelocity * factor;
+    }
+    auto boundedStep = [&](NumericType step) -> NumericType {
+      return zeroThicknessSpeed > NumericType(0)
+                 ? std::min(step, cflStep(zeroThicknessSpeed))
+                 : step;
+    };
     const NumericType seedStep =
-        std::min(cflStep(maxSurfaceVelocity), coldStartCap);
+        boundedStep(std::min(cflStep(maxSurfaceVelocity), coldStartCap));
     const NumericType userStepCap =
         timeStep_ > NumericType(0) ? timeStep_
                                    : std::numeric_limits<NumericType>::max();
@@ -747,13 +798,16 @@ private:
                      std::to_string(thin.ratio2) + " exp(-X/" +
                      std::to_string(thin.length2 * 1e3) + " nm))")
             .print();
-        if (temperature_ < NumericType(800) ||
-            temperature_ > NumericType(1000))
+        using Presets = viennals::OxidationPresets;
+        if (temperature_ < NumericType(Presets::massoudMinTemperature) ||
+            temperature_ > NumericType(Presets::massoudMaxTemperature))
           Logger::getInstance()
-              .addWarning("Oxidation: the thin-regime term is fitted at "
-                          "800-1000 °C (Massoud et al. 1985, Table I); "
-                          "extrapolated to " +
-                          std::to_string(temperature_) + " °C.")
+              .addWarning(
+                  "Oxidation: the thin-regime term is fitted at " +
+                  std::to_string(int(Presets::massoudMinTemperature)) + "-" +
+                  std::to_string(int(Presets::massoudMaxTemperature)) +
+                  " °C (Massoud et al. 1985, Table I); extrapolated to " +
+                  std::to_string(temperature_) + " °C.")
               .print();
       }
     }
@@ -843,6 +897,12 @@ private:
       nextStepEstimate = (maxV > NumericType(0))
                              ? std::min(userStepCap, cflStep(maxV))
                              : std::min(userStepCap, actualDt);
+      // The thin-regime law's own step limit (ViennaLS
+      // OxidationParameters::thinRegimeStepFraction), so that the next step
+      // is not cut and re-solved inside applyCFLLimited.
+      nextStepEstimate =
+          std::min(nextStepEstimate, locos->getLastThinRegimeTimeLimit());
+      nextStepEstimate = boundedStep(nextStepEstimate);
     }
     if (substep > 0)
       carriedStepEstimate_ = nextStepEstimate;
@@ -1073,17 +1133,14 @@ private:
     return startup;
   }
 
-  // Map process conditions → OxidationParameters.
-  // With C* = N = 1 (normalised): B = 2D, so diffusionCoefficient = B/2.
+  // Map process conditions → OxidationParameters: the rate constants
+  // through viennals::OxidationPresets::dealGroveParameters (D = B/2,
+  // k = B/A, gas transfer, volume ratio), then the values set on this model.
   viennals::OxidationParameters computeOxParams() const {
-    const NumericType T_K = temperature_ + NumericType(273.15);
     const auto rates = computeDealGroveRates();
-
-    viennals::OxidationParameters p;
-    p.diffusionCoefficient = rates.B / 2.; // B = 2D
-    p.reactionRate = rates.BoA;
-    p.transferCoefficient = transferCoefficient_;
-    p.equilibriumConcentration = 1.;
+    auto p = viennals::OxidationPresets::dealGroveParameters(
+        {rates.B, rates.BoA}, temperature_);
+    p.transferCoefficient = transferCoefficient();
     // Meshed mask diffusion: the mask body joins the diffusion domain with
     // D_mask = D/gamma.  Oxidant enters the film's outer surface at the
     // ambient Robin BC, diffuses through it, crosses into the oxide, and
@@ -1092,15 +1149,19 @@ private:
     // barrier thickness e_c.
     if (maskBarrierPermeabilityRatio_ > NumericType(0))
       p.maskPermeabilityRatio = maskBarrierPermeabilityRatio_;
-    p.oxidantMoleculeDensity = 1.;
-    p.expansionCoefficient = 2.27; // V_SiO2 / V_Si
-    p.velocitySign = -1.;          // reaction interface moves inward
-    p.temperature = T_K;
-    p.reactionActivationVolume =
-        stressDependentOxidation_ ? reactionActivationVolume_ : NumericType(0);
-    p.diffusionActivationVolume =
-        stressDependentOxidation_ ? diffusionActivationVolume_ : NumericType(0);
-    p.diffusionCompressionOnly = diffusionCompressionOnly_;
+    p.velocitySign = -1.; // reaction interface moves inward
+    // Stress laws: the ViennaLS preset for the oxidant, unless set.
+    viennals::OxidationPresets::kaoStressLaws(p, oxidant_ == OxidantType::WET);
+    if (reactionActivationVolume_ >= NumericType(0))
+      p.reactionActivationVolume = reactionActivationVolume_;
+    if (diffusionActivationVolume_ >= NumericType(0))
+      p.diffusionActivationVolume = diffusionActivationVolume_;
+    if (diffusionCompressionOnly_ >= 0)
+      p.diffusionCompressionOnly = diffusionCompressionOnly_ > 0;
+    if (!stressDependentOxidation_) {
+      p.reactionActivationVolume = 0.;
+      p.diffusionActivationVolume = 0.;
+    }
     const auto thin = massoudThinRegime();
     p.thinRegimeRatio1 = thin.ratio1;
     p.thinRegimeLength1 = thin.length1;
@@ -1110,93 +1171,43 @@ private:
     // OxidationDiffusion:
     //   k(n) = k_base × [1 + (ratio − 1) × (1 − (n · axis)²)]
     // k_base is the B/A for the chosen bulk orientation; ratio is the B/A of
-    // faces perpendicular to the wafer normal divided by k_base. crystalAxis
-    // points along the wafer normal, the last axis (y in 2-D, z in 3-D).
-    // Ratios derived from the (100):(110):(111) = 1 : 1.45 : 1.68 ladder.
+    // faces perpendicular to the wafer normal divided by k_base
+    // (viennals::OxidationPresets::orientationRatio). crystalAxis points
+    // along the wafer normal, the last axis (y in 2-D, z in 3-D).
     p.crystalAxis = {0., 0., 0.};
     p.crystalAxis[D - 1] = 1.;
-    switch (orientation_) {
-    case SiliconOrientation::Si100:
-      // Perpendicular faces are (110)-like: 1.45× faster than (100).
-      p.reactionRateRatio111 = 1.45;
-      break;
-    case SiliconOrientation::Si110:
-      // Perpendicular faces are (100)-like: 1/1.45 ≈ 0.690× of (110).
-      p.reactionRateRatio111 = 1. / 1.45;
-      break;
-    case SiliconOrientation::Si111:
-      // Perpendicular faces are (100)-like: 1/1.68 ≈ 0.595× of (111).
-      p.reactionRateRatio111 = 1. / 1.68;
-      break;
-    default: // PolySi — isotropic
-      p.reactionRateRatio111 = 1.;
-      break;
-    }
+    p.reactionRateRatio111 =
+        viennals::OxidationPresets::orientationRatio(lsOrientation());
     p.maxGridPoints = maxGridPoints_;
     p.maxIterations = 10000;
     p.tolerance = 1e-7;
     return p;
   }
 
-  // Oxide mechanics: Arrhenius low-stress viscosity per oxidant; the shear
-  // modulus is treated as temperature-independent.
+  // Oxide mechanics: the ViennaLS preset for the process temperature and
+  // oxidant (viscosity law, shear modulus, Eyring volume, conversion zone),
+  // with the values set on this model in their place.
   viennals::OxidationDeformationParameters
   computeDefParams(NumericType dt) const {
-    const NumericType T_K = temperature_ + NumericType(273.15);
-    // η(T) = η_ref × exp(Ea/kB × (1/T − 1/T_ref)), T_ref = 1000 °C.
-    // Calibrated on the Kao et al. cylinder data (IEEE TED 34,
-    // 1008 (1987): wet Fig. 7/8 800-1200 °C, dry Fig. 10 900-1200 °C) with
-    // this solver's stress model (normal-stress reaction law V_k = 25 Å³,
-    // diffusivity V_D = 40 Å³, Eyring V_c = 300 Å³), 1-D cylinder analysis,
-    // rms 0.065 in t_curved/t_flat over 81 points:
-    //   wet: η_ref = 3.0e9 Pa·hr, Ea = 3.46 eV
-    //   dry: η_ref = 6.5e11 Pa·hr, Ea = 4.56 eV
-    // Wet agrees within ×2.5 with Senez et al., IEEE TED 43, 720 (1996),
-    // Table II (calibrated independently on Kao, 800-1100 °C).  The previous
-    // single law (Irene 1978: 1e10 Pa·hr, 1.5 eV) was too flat in T: it
-    // predicted strong retardation at 1200 °C wet, where Kao measured none.
-    const bool wet = oxidant_ == OxidantType::WET;
-    const NumericType etaRef = wet ? NumericType(3.0e9) : NumericType(6.5e11);
-    const NumericType etaEa = wet ? NumericType(3.46) : NumericType(4.56); // eV
-    static constexpr NumericType etaTref = NumericType(1273.15);           // K
-    const NumericType viscosity =
-        etaRef * std::exp(etaEa / kB_ *
-                          (NumericType(1) / T_K - NumericType(1) / etaTref));
-
-    // Pull temperature-independent elastic constants from the canonical preset
-    // so there is a single source of truth for the SiO2 moduli.
-    static const auto basePreset =
-        viennals::OxidationPresets::oxideMechanics1000C(1.0);
-    viennals::OxidationDeformationParameters p;
-    p.viscosity =
-        (oxideViscosity_ > NumericType(0)) ? oxideViscosity_ : viscosity;
-    p.shearModulus = (oxideShearModulus_ >= NumericType(0))
-                         ? oxideShearModulus_
-                         : basePreset.shearModulus;
-    p.shearActivationVolume = (shearActivationVolume_ < NumericType(0))
-                                  ? basePreset.shearActivationVolume
-                                  : shearActivationVolume_;
-    p.stressTimeStep = dt;
+    auto p = viennals::OxidationPresets::oxideMechanics(
+        temperature_, oxidant_ == OxidantType::WET, dt);
+    if (oxideViscosity_ > NumericType(0))
+      p.viscosity = oxideViscosity_;
+    if (oxideShearModulus_ >= NumericType(0))
+      p.shearModulus = oxideShearModulus_;
+    if (shearActivationVolume_ >= NumericType(0))
+      p.shearActivationVolume = shearActivationVolume_;
+    if (frontZoneWidth_ >= NumericType(0))
+      p.frontZoneWidth = frontZoneWidth_;
     p.mechanicsIterations = mechanicsIterations_;
     p.mechanicsTolerance = mechanicsTolerance_;
     p.maxGridPoints = maxGridPoints_;
     return p;
   }
 
-  // Deal-Grove Arrhenius table.
-  // B (parabolic) is orientation-independent. B/A (linear) pre-exponentials
-  // differ by orientation; activation energies are the same for all.
-  //
-  // Dry B/A has a well-established two-regime Arrhenius break near 950 °C:
-  //   T > 950 °C: E_a = 2.00 eV  (Massoud, Plummer & Irene, J. Electrochem.
-  //               Soc. 132, 2685 (1985), Table III — Si(100) and Si(111))
-  //   T < 950 °C: E_a = 2.30 eV  (ibid., low-T fit; BoA0 scaled to match
-  //               orientation via the same 1.68 / 1.45 ratios)
-  // Wet B/A: single-regime suffices — the two-regime effect is less pronounced
-  //   and less well-established for H₂O (Deal, J. Electrochem. Soc. 125, 576
-  //   (1978), Table I).
-  // Si(110): BoA0 = 1.45 × BoA0(100) in both regimes (Massoud 1985).
-  // PolySi: isotropic; (100) rates used as conservative baseline.
+  // Rate constants B (µm²/hr) and B/A (µm/hr) at the process conditions:
+  // viennals::OxidationPresets::dealGroveRates unless set with
+  // setDealGroveRates.
   struct DealGroveRates {
     NumericType B = 0.;   // µm²/hr
     NumericType BoA = 0.; // µm/hr
@@ -1256,112 +1267,62 @@ private:
     return minTh;
   }
 
-  // Massoud, Plummer and Irene, J. Electrochem. Soc. 132, 2685 (1985), lightly
-  // doped Si in dry O2 at 800-1000 C: Table I (C in A/min) and text (L in A).
-  //   C2 = C2_0 exp(-E_C2/kT), L2 independent of T: 69 / 78 / 60 A for
-  //     (100) / (111) / (110);
-  //   C1 = C1_0 exp(-E_C1/kT), separate fits above and below 900 C; L1 rises
-  //     from 7.7 A (800 C) to 12.4 A (1000 C) for (100), 10.9 to 17.1 A for
-  //     (111), 14.7 A for (110) (linear in T here, held outside the range).
-  // The model takes R_i = C_i / (B/A) with B/A at 1 atm
-  // (viennals::OxidationParameters::thinRegimeRatio1 turns them into the
-  // factor on k), so the excess scales with B/A, i.e. with the oxygen
-  // pressure (Eq. [11]: the rates at 0.1 and 0.01 atm are the 1 atm rates
-  // divided by a constant).  PolySi takes the (100) values.  Off (R = 0)
-  // unless setThinOxideRegime(true) and dry O2.
+  // Thin-regime term of viennals::OxidationPresets::massoudThinRegime with
+  // R_i = C_i / (B/A at 1 atm), B/A of setDealGroveRates if set.  Off
+  // (R = 0, the ViennaLS defaults) unless setThinOxideRegime(true) and dry
+  // O2.
   struct ThinRegime {
-    NumericType ratio1 = 0., length1 = 1e-3, ratio2 = 0., length2 = 6.9e-3;
+    NumericType ratio1, length1, ratio2, length2;
   };
   ThinRegime massoudThinRegime() const {
-    ThinRegime thin;
-    if (!thinOxideRegime_ || oxidant_ != OxidantType::DRY)
-      return thin;
-    struct Row {
-      NumericType c2, e2, l2, c1High, e1High, c1Low, e1Low, l1At800, l1At1000;
-    };
-    Row row;
-    switch (orientation_) {
-    case SiliconOrientation::Si111:
-      row = {5.87e10, 2.32, 78., 4.87e12, 2.80, 4.33, 0.00, 10.9, 17.1};
-      break;
-    case SiliconOrientation::Si110:
-      row = {5.37e8, 1.80, 60., 3.21e14, 3.03, 3.22e9, 1.87, 14.7, 14.7};
-      break;
-    default: // Si100, PolySi
-      row = {6.57e10, 2.37, 69., 3.04e10, 2.24, 8.49, 0.00, 7.7, 12.4};
-      break;
+    viennals::OxidationParameters p;
+    if (thinOxideRegime_ && oxidant_ == OxidantType::DRY) {
+      const NumericType linearAt1atm =
+          (rateBoA_override_ > NumericType(0))
+              ? rateBoA_override_
+              : NumericType(viennals::OxidationPresets::dealGroveRates(
+                                temperature_, false, lsOrientation())
+                                .BoA);
+      viennals::OxidationPresets::massoudThinRegime(p, temperature_,
+                                                    lsOrientation(),
+                                                    linearAt1atm);
     }
-    const NumericType kT = kB_ * (temperature_ + NumericType(273.15));
-    const NumericType perMinToPerHr = NumericType(1e-4 * 60.); // A/min -> um/hr
-    const NumericType c2 = row.c2 * std::exp(-row.e2 / kT) * perMinToPerHr;
-    const bool high = temperature_ > NumericType(900);
-    const NumericType c1 = (high ? row.c1High * std::exp(-row.e1High / kT)
-                                 : row.c1Low * std::exp(-row.e1Low / kT)) *
-                           perMinToPerHr;
-    const NumericType f = std::clamp(
-        (temperature_ - NumericType(800)) / NumericType(200), NumericType(0),
-        NumericType(1));
-    const auto dg = dealGroveRow();
-    const NumericType linearAt1atm =
-        (rateBoA_override_ > NumericType(0))
-            ? rateBoA_override_
-            : dg.BoA0 * std::exp(-dg.EBoA / kT);
-    if (linearAt1atm <= NumericType(0))
-      return thin;
-    thin.ratio1 = c1 / linearAt1atm;
-    thin.length1 = (row.l1At800 + f * (row.l1At1000 - row.l1At800)) * 1e-4;
-    thin.ratio2 = c2 / linearAt1atm;
-    thin.length2 = row.l2 * 1e-4;
-    return thin;
+    return {NumericType(p.thinRegimeRatio1), NumericType(p.thinRegimeLength1),
+            NumericType(p.thinRegimeRatio2), NumericType(p.thinRegimeLength2)};
   }
 
   DealGroveRates computeDealGroveRates() const {
-    const NumericType T_K = temperature_ + NumericType(273.15);
-    const auto row = dealGroveRow();
-    const NumericType pressure = std::max(pressure_, NumericType(0));
-    const NumericType B =
-        (rateB_override_ > NumericType(0))
-            ? rateB_override_
-            : pressure * row.B0 * std::exp(-row.EB / (kB_ * T_K));
-    const NumericType BoA =
-        (rateBoA_override_ > NumericType(0))
-            ? rateBoA_override_
-            : pressure * row.BoA0 * std::exp(-row.EBoA / (kB_ * T_K));
-    return {B, BoA};
+    const auto law = viennals::OxidationPresets::dealGroveRates(
+        temperature_, oxidant_ == OxidantType::WET, lsOrientation(),
+        std::max(pressure_, NumericType(0)));
+    return {(rateB_override_ > NumericType(0)) ? rateB_override_
+                                               : NumericType(law.B),
+            (rateBoA_override_ > NumericType(0)) ? rateBoA_override_
+                                                 : NumericType(law.BoA)};
   }
 
-  DealGroveRow dealGroveRow() const {
-    if (oxidant_ == OxidantType::DRY) {
-      if (temperature_ < NumericType(950)) {
-        // Low-T regime (<950 °C): higher activation energy 2.30 eV.
-        if (orientation_ == SiliconOrientation::Si111)
-          return {NumericType(772), NumericType(1.23), NumericType(5.82e7),
-                  NumericType(2.30)};
-        if (orientation_ == SiliconOrientation::Si110)
-          return {NumericType(772), NumericType(1.23), NumericType(5.02e7),
-                  NumericType(2.30)}; // 3.46e7 × 1.45
-        return {NumericType(772), NumericType(1.23), NumericType(3.46e7),
-                NumericType(2.30)}; // Si100 / PolySi
-      }
-      // High-T regime (≥950 °C): standard activation energy 2.00 eV.
-      if (orientation_ == SiliconOrientation::Si111)
-        return {NumericType(772), NumericType(1.23), NumericType(6.23e6),
-                NumericType(2.00)};
-      if (orientation_ == SiliconOrientation::Si110)
-        return {NumericType(772), NumericType(1.23), NumericType(5.38e6),
-                NumericType(2.00)}; // 3.71e6 × 1.45
-      return {NumericType(772), NumericType(1.23), NumericType(3.71e6),
-              NumericType(2.00)}; // Si100 / PolySi
+  // Wafer orientation for the ViennaLS laws.
+  viennals::OxidationPresets::Orientation lsOrientation() const {
+    using Orientation = viennals::OxidationPresets::Orientation;
+    switch (orientation_) {
+    case SiliconOrientation::Si110:
+      return Orientation::Si110;
+    case SiliconOrientation::Si111:
+      return Orientation::Si111;
+    case SiliconOrientation::PolySi:
+      return Orientation::PolySi;
+    default:
+      return Orientation::Si100;
     }
-    // Wet: single-regime for all orientations.
-    if (orientation_ == SiliconOrientation::Si111)
-      return {NumericType(386), NumericType(0.78), NumericType(1.63e8),
-              NumericType(2.05)};
-    if (orientation_ == SiliconOrientation::Si110)
-      return {NumericType(386), NumericType(0.78), NumericType(1.41e8),
-              NumericType(2.05)}; // 9.70e7 × 1.45
-    return {NumericType(386), NumericType(0.78), NumericType(9.70e7),
-            NumericType(2.05)}; // Si100 / PolySi
+  }
+
+  // Gas transfer coefficient of the run: the value set on this model, or
+  // the ViennaLS value.
+  NumericType transferCoefficient() const {
+    return transferCoefficient_ >= NumericType(0)
+               ? transferCoefficient_
+               : NumericType(
+                     viennals::OxidationPresets::gasTransferCoefficient);
   }
 };
 
