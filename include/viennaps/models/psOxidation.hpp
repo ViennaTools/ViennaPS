@@ -30,6 +30,7 @@
 #include <lsAdvect.hpp>
 #include <lsBooleanOperation.hpp>
 #include <lsGeometricAdvect.hpp>
+#include <lsInterior.hpp>
 #include <lsOxidation.hpp>
 #include <lsOxidationDeformation.hpp>
 #include <lsOxidationDiffusion.hpp>
@@ -48,6 +49,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <string>
@@ -852,9 +854,16 @@ private:
       // is comfortably resolvable at the coarse target, resample the whole
       // stack in place and continue on the coarse grid.  In-place deepCopy
       // keeps every held SmartPointer valid; the solvers rebuild from the
-      // current grids each substep; the index-keyed concentration warm-start
-      // cannot survive a grid change and is cleared (one cold-started
-      // substep, recovered by the quasi-steady solve).
+      // current grids each substep.  The resampled level sets carry no point
+      // data, while the next solve starts from the stress history of the
+      // oxide and the mask and from the oxidant concentration and pressure
+      // stored there (until 2026-12-17, the oxide and the mask restarted free
+      // of stress at the regrid).  The interiors of the mask and the oxide are
+      // therefore filled as at the end of every step (ls::Oxidation), and the
+      // point data are carried over from the fine grid (carryPointData).  The
+      // index-keyed concentration cache of ls::Oxidation cannot survive the
+      // grid change and is cleared; the diffusion solve then starts from the
+      // carried concentration.
       if (regridDelta_ > gridDelta) {
         const NumericType minOxide =
             minOxideLayerUm(reactionInterface, ambientInterface, gridDelta);
@@ -868,12 +877,30 @@ private:
                   " level sets from delta=" + std::to_string(gridDelta) +
                   " to " + std::to_string(regridDelta_) + " um")
               .print();
+          std::vector<SmartPointer<ls::Domain<NumericType, D>>> fine;
+          fine.reserve(levelSets.size());
+          for (auto &ls : levelSets)
+            fine.push_back(SmartPointer<ls::Domain<NumericType, D>>::New(ls));
           for (auto &ls : levelSets) {
             ls::Resample<NumericType, D> resampler(ls, regridDelta_);
             resampler.apply();
             if (resampler.getResult())
               ls->deepCopy(resampler.getResult());
           }
+          if (maskIdx >= 0) {
+            ls::Interior<NumericType, D>(levelSets[maskIdx]).apply();
+            ls::BooleanOperation<NumericType, D>(
+                ambientInterface, levelSets[maskIdx],
+                ls::BooleanOperationEnum::RELATIVE_COMPLEMENT)
+                .apply();
+          }
+          {
+            ls::Interior<NumericType, D> fill(ambientInterface);
+            fill.setGuide(reactionInterface);
+            fill.apply();
+          }
+          for (std::size_t k = 0; k < levelSets.size(); ++k)
+            carryPointData(fine[k], levelSets[k]);
           locos->setConcentrationCache({});
           gridDelta = regridDelta_;
           regridDelta_ = NumericType(0); // one-shot: disarm
@@ -1212,6 +1239,80 @@ private:
     NumericType B = 0.;   // µm²/hr
     NumericType BoA = 0.; // µm/hr
   };
+
+  // Point data of a level set carried from the fine grid of a regrid to the
+  // coarse one: every array but the corner shear history, taken at the fine
+  // grid point nearest to each coarse grid point (the same point when the
+  // coarse spacing is a multiple of the fine one).  A coarse point whose fine
+  // point holds no value gets NaN, which the solvers read as no value: the
+  // oxide stress history starts from zero there, and a nitride node takes the
+  // mean of its neighbours.  The corner shear history is left out, since the
+  // corners of the coarse grid lie on fine grid points, and a corner without
+  // history starts from the mean shear of its grid points.  Every array is
+  // rewritten at the end of the next step, so no NaN reaches an output.
+  static void
+  carryPointData(SmartPointer<viennals::Domain<NumericType, D>> fine,
+                 SmartPointer<viennals::Domain<NumericType, D>> coarse) {
+    using It = viennahrle::ConstSparseIterator<
+        typename viennals::Domain<NumericType, D>::DomainType>;
+    using PointDataType =
+        typename viennals::Domain<NumericType, D>::PointDataType;
+    const auto &source = fine->getPointData();
+    if (source.getScalarDataSize() == 0 && source.getVectorDataSize() == 0)
+      return;
+    auto key = [](const viennahrle::Index<D> &idx) {
+      std::uint64_t k = 0;
+      for (int d = 0; d < D; ++d)
+        k = (k << 21) |
+            (static_cast<std::uint64_t>(static_cast<std::int64_t>(idx[d]) +
+                                        (std::int64_t(1) << 20)) &
+             ((std::uint64_t(1) << 21) - 1));
+      return k;
+    };
+    std::unordered_map<std::uint64_t, std::size_t> fineId;
+    for (It it(fine->getDomain()); !it.isFinished(); ++it)
+      if (it.isDefined())
+        fineId.emplace(key(it.getStartIndices()), it.getPointId());
+    const double ratio =
+        coarse->getGrid().getGridDelta() / fine->getGrid().getGridDelta();
+    constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> from;
+    for (It it(coarse->getDomain()); !it.isFinished(); ++it) {
+      if (!it.isDefined())
+        continue;
+      auto idx = it.getStartIndices();
+      for (int d = 0; d < D; ++d)
+        idx[d] = static_cast<std::decay_t<decltype(idx[d])>>(
+            std::llround(static_cast<double>(idx[d]) * ratio));
+      const auto found = fineId.find(key(idx));
+      from.push_back(found == fineId.end() ? none : found->second);
+    }
+    auto &target = coarse->getPointData();
+    const NumericType nan = std::numeric_limits<NumericType>::quiet_NaN();
+    for (unsigned i = 0; i < source.getScalarDataSize(); ++i) {
+      const auto *data = source.getScalarData(i);
+      typename PointDataType::ScalarDataType out;
+      out.reserve(from.size());
+      for (const auto id : from)
+        out.push_back(id < data->size() ? (*data)[id] : nan);
+      target.insertReplaceScalarData(std::move(out),
+                                     source.getScalarDataLabel(i));
+    }
+    for (unsigned i = 0; i < source.getVectorDataSize(); ++i) {
+      const std::string label = source.getVectorDataLabel(i);
+      if (label.find("CornerShear") != std::string::npos)
+        continue;
+      const auto *data = source.getVectorData(i);
+      typename PointDataType::VectorDataType out;
+      out.reserve(from.size());
+      for (const auto id : from)
+        out.push_back(id < data->size()
+                          ? (*data)[id]
+                          : typename PointDataType::VectorDataType::value_type{
+                                nan, nan, nan});
+      target.insertReplaceVectorData(std::move(out), label);
+    }
+  }
 
   /// Minimum oxide-layer thickness (um): per-column difference between the
   /// ambient (oxide top) and reaction (Si) interface heights along the
