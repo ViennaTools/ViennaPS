@@ -1635,10 +1635,11 @@ template <int D> void bindApi(py::module &module) {
            "Activation volume of the oxide diffusivity on the pressure (m³); "
            "< 0 = the ViennaLS preset for the oxidant (default): 2.55e-29 "
            "(25.5 Å³) dry, 4.2e-29 (42 Å³) wet.")
-      .def("setDiffusionCompressionOnly",
-           &Oxidation<T, D>::setDiffusionCompressionOnly, py::arg("enable"),
-           "Diffusivity stress law only under compression (tension leaves D "
-           "unchanged). Default: the ViennaLS preset, true; False = both signs.")
+      .def(
+          "setDiffusionCompressionOnly",
+          &Oxidation<T, D>::setDiffusionCompressionOnly, py::arg("enable"),
+          "Diffusivity stress law only under compression (tension leaves D "
+          "unchanged). Default: the ViennaLS preset, true; False = both signs.")
       .def("setFrontZoneWidth", &Oxidation<T, D>::setFrontZoneWidth,
            py::arg("width"),
            "Conversion zone at the Si front (um): the new oxide sheds the "

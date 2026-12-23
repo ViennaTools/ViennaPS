@@ -1857,5 +1857,5 @@ def setModelDbRoot(path: str) -> None:
     """
 def setNumThreads(arg0: typing.SupportsInt | typing.SupportsIndex) -> None:
     ...
-__version__: str = '4.7.0'
-version: str = '4.7.0'
+__version__: str = '4.8.0'
+version: str = '4.8.0'

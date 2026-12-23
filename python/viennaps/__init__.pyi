@@ -188,6 +188,6 @@ def setDimension(d: int):
     """
 PROXY_DIM: int = 2
 _LS_DIMENSION_ALIASES: dict = {'LevelSet': 'Domain', 'MakeGeometry': 'MakeGeometry', 'Plane': 'Plane', 'Sphere': 'Sphere', 'Cylinder': 'Cylinder', 'Box': 'Box', 'BooleanOperation': 'BooleanOperation'}
-__version__: str = '4.7.0'
-version: str = '4.7.0'
+__version__: str = '4.8.0'
+version: str = '4.8.0'
 _C = _core

@@ -299,9 +299,7 @@ public:
   // place of the viscosity law of viennals::OxidationPresets::oxideViscosity
   // (e.g. Senez et al. 1996, Table II: 2e14 P = 5.56e9 Pa hr for wet oxide
   // at 1000 C).  <= 0 = that law (default).
-  void setOxideViscosity(NumericType viscosity) {
-    oxideViscosity_ = viscosity;
-  }
+  void setOxideViscosity(NumericType viscosity) { oxideViscosity_ = viscosity; }
 
   // Shear modulus (Pa) of the Maxwell oxide, relaxation time viscosity /
   // modulus.  0 = purely viscous oxide; < 0 = the preset's 3e10 Pa (default).
@@ -625,12 +623,12 @@ private:
     if (temperature_ < NumericType(Presets::dealGroveMinTemperature) ||
         temperature_ > NumericType(Presets::dealGroveMaxTemperature))
       Logger::getInstance()
-          .addWarning(
-              "Oxidation: temperature " + std::to_string(temperature_) +
-              " °C is outside the calibrated Deal-Grove range [" +
-              std::to_string(int(Presets::dealGroveMinTemperature)) + ", " +
-              std::to_string(int(Presets::dealGroveMaxTemperature)) +
-              "] °C — rate constants may be inaccurate.")
+          .addWarning("Oxidation: temperature " + std::to_string(temperature_) +
+                      " °C is outside the calibrated Deal-Grove range [" +
+                      std::to_string(int(Presets::dealGroveMinTemperature)) +
+                      ", " +
+                      std::to_string(int(Presets::dealGroveMaxTemperature)) +
+                      "] °C — rate constants may be inaccurate.")
           .print();
 
     validateTolerances();
@@ -1037,10 +1035,9 @@ private:
     // fiftieth of the shorter decay length of growth.  Without the law the
     // closed Deal-Grove forms above are used unchanged.
     const NumericType h = params.transferCoefficient;
-    const bool thinOn = (params.thinRegimeRatio1 > 0. &&
-                         params.thinRegimeLength1 > 0.) ||
-                        (params.thinRegimeRatio2 > 0. &&
-                         params.thinRegimeLength2 > 0.);
+    const bool thinOn =
+        (params.thinRegimeRatio1 > 0. && params.thinRegimeLength1 > 0.) ||
+        (params.thinRegimeRatio2 > 0. && params.thinRegimeLength2 > 0.);
     NumericType shortest = std::numeric_limits<NumericType>::max();
     if (params.thinRegimeRatio1 > 0. && params.thinRegimeLength1 > 0.)
       shortest = std::min(shortest, NumericType(params.thinRegimeLength1));
@@ -1057,10 +1054,10 @@ private:
     };
     auto growthTime = [&](NumericType k, NumericType x) { // native -> x
       const std::size_t m =
-          2 * std::max<std::size_t>(
-                  100, static_cast<std::size_t>(std::ceil(
-                           std::max(x - native, NumericType(0)) /
-                           (NumericType(2) * growthStep))));
+          2 *
+          std::max<std::size_t>(100, static_cast<std::size_t>(std::ceil(
+                                         std::max(x - native, NumericType(0)) /
+                                         (NumericType(2) * growthStep))));
       const NumericType dx = (x - native) / NumericType(m);
       NumericType sum = NumericType(1) / growthRate(native, k) +
                         NumericType(1) / growthRate(x, k);
@@ -1072,9 +1069,9 @@ private:
     auto thicknessAfter = [&](NumericType k, NumericType t) {
       const NumericType fastest = growthRate(native, k);
       const std::size_t steps = std::min<std::size_t>(
-          1000000, std::max<std::size_t>(
-                       400, static_cast<std::size_t>(
-                                std::ceil(fastest * t / growthStep))));
+          1000000,
+          std::max<std::size_t>(400, static_cast<std::size_t>(
+                                         std::ceil(fastest * t / growthStep))));
       const NumericType dt = t / NumericType(steps);
       NumericType x = native;
       for (std::size_t j = 0; j < steps; ++j) {
@@ -1384,9 +1381,8 @@ private:
               : NumericType(viennals::OxidationPresets::dealGroveRates(
                                 temperature_, false, lsOrientation())
                                 .BoA);
-      viennals::OxidationPresets::massoudThinRegime(p, temperature_,
-                                                    lsOrientation(),
-                                                    linearAt1atm);
+      viennals::OxidationPresets::massoudThinRegime(
+          p, temperature_, lsOrientation(), linearAt1atm);
     }
     return {NumericType(p.thinRegimeRatio1), NumericType(p.thinRegimeLength1),
             NumericType(p.thinRegimeRatio2), NumericType(p.thinRegimeLength2)};
