@@ -102,6 +102,15 @@ jobs:
         if: ${{ endsWith(matrix.os, '-intel') }}
         run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
 
+      # On Intel, the tests link the bundled VTK, a static library compiled
+      # without the sanitizer. The linker then mixes instrumented and
+      # uninstrumented copies of the std::vector templates, and AddressSanitizer
+      # reports container overflows in correct code. This check is off on Intel,
+      # and all other sanitizer checks stay on.
+      - name: 🛡️ Sanitizer Options (MacOS Intel)
+        if: ${{ endsWith(matrix.os, '-intel') }}
+        run: echo "ASAN_OPTIONS=detect_container_overflow=0" >> "$GITHUB_ENV"
+
       - name: 🔑 Prepare vcpkg cache key (Windows)
         if: ${{ matrix.os == 'windows-latest' }}
         shell: pwsh
