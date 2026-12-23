@@ -136,7 +136,7 @@ We recommend using [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) to consum
 
 * Installation with CPM
   ```cmake
-  CPMAddPackage("gh:viennatools/viennaps@4.7.0")
+  CPMAddPackage("gh:viennatools/viennaps@4.8.0")
 
   target_link_libraries(${PROJECT_NAME} PUBLIC ViennaTools::ViennaPS)
   ```
@@ -165,7 +165,7 @@ If ViennaPS was built with shared libraries and you use ViennaPS in your project
 
 ## GPU Acceleration
 
-ViennaPS supports GPU acceleration for the ray tracing part of the library (since v3.4.0) and for the diffusion solver in the physics-based oxidation model. Both GPU features are still experimental. Details on how to enable GPU functionality can be found in the [documentation](https://viennatools.github.io/ViennaPS/inst/gpu.html).
+ViennaPS supports GPU acceleration for the ray tracing part of the library (since v3.4.0) and, through ViennaLS, for the diffusion solver and the 3-D mechanics solver of the physics-based oxidation model. Both GPU features are still experimental. Details on how to enable GPU functionality can be found in the [documentation](https://viennatools.github.io/ViennaPS/inst/gpu.html).
 
 ## Basic Examples
 

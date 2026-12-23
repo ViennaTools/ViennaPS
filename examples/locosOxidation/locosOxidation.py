@@ -41,12 +41,13 @@ KNOWN_KEYS = {
     "padOxideThickness", "maskThickness", "maskEdge", "maskPermeabilityRatio",
     "maskBarrierOnly", "dealGroveB", "dealGroveBoA", "oxidationTime",
     "initialTimeStep", "regridDelta", "stressDependentOxidation",
-    "reactionActivationVolume", "diffusionActivationVolume",
-    "shearActivationVolume", "timeStep", "temperature", "pressure", "oxidant",
+    "reactionActivationVolume", "diffusionActivationVolume", "diffusionCompressionOnly",
+    "thinOxideRegime",
+    "shearActivationVolume", "oxideViscosity", "timeStep", "temperature", "pressure", "oxidant",
     "orientation", "maxGridPoints", "outputPrefix", "mechanicsIterations",
     "mechanicsTolerance", "couplingIterations", "couplingTolerance",
     "maskPoissonRatio", "maskYoungModulus", "maskViscosity",
-    "maskShearActivationVolume",
+    "maskShearActivationVolume", "maskIntrinsicStress",
 }
 for key in cfg.keys() - KNOWN_KEYS:
     log.addWarning(f"Unknown config key '{key}' ignored.").print()
@@ -124,14 +125,24 @@ if cfg.get("regridDelta", 0.0) > 0.0:
     model.setRegrid(cfg["regridDelta"])
 # Stress-dependent kinetics (on by default, Kao-calibrated).
 model.setStressDependentOxidation(flag("stressDependentOxidation", True))
-# Activation volumes (m^3); 0 = model defaults.
+# Activation volumes (m^3); 0 or absent = model defaults (Kao fit: V_k 10,
+# V_D 25.5 dry and 42 wet A^3).
 if cfg.get("reactionActivationVolume", 0.0) > 0.0:
     model.setReactionActivationVolume(cfg["reactionActivationVolume"])
 if cfg.get("diffusionActivationVolume", 0.0) > 0.0:
     model.setDiffusionActivationVolume(cfg["diffusionActivationVolume"])
+# Diffusivity law only under compression, tension leaves D unchanged (model
+# default); 0 = both signs; absent = model default.
+if "diffusionCompressionOnly" in cfg:
+    model.setDiffusionCompressionOnly(flag("diffusionCompressionOnly", True))
+# Massoud thin-regime growth-rate enhancement (dry O2 only; default off).
+model.setThinOxideRegime(flag("thinOxideRegime", False))
 # Eyring oxide viscosity (m^3); < 0 = model default (300 A^3), 0 = linear.
 if cfg.get("shearActivationVolume", -1.0) >= 0.0:
     model.setShearActivationVolume(cfg["shearActivationVolume"])
+# Low-stress oxide viscosity (Pa hr) at the process temperature; <= 0 or absent = the Arrhenius law.
+if cfg.get("oxideViscosity", -1.0) > 0.0:
+    model.setOxideViscosity(cfg["oxideViscosity"])
 if "maxGridPoints" in cfg:
     model.setMaxGridPoints(int(cfg["maxGridPoints"]))
 model.setMechanicsIterations(int(cfg["mechanicsIterations"]))
@@ -148,6 +159,8 @@ if cfg.get("maskViscosity", -1.0) >= 0.0:
     mask_params.viscosity = cfg["maskViscosity"]
 if cfg.get("maskShearActivationVolume", -1.0) >= 0.0:
     mask_params.shearActivationVolume = cfg["maskShearActivationVolume"]
+# Built-in in-plane stress of the film (Pa, tension positive); 0 = stress-free.
+mask_params.intrinsicStress = cfg.get("maskIntrinsicStress", 0.0)
 model.setMaskParameters(mask_params)
 model.setGpuMode(cfg.get("useGpu", "cpu"))
 

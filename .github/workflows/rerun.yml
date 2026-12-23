@@ -1,0 +1,49 @@
+name: 🔁 Re-run Jobs Without Runner
+
+# When GitHub cannot provide a runner, it cancels the job after about 45 min
+# with "The job was not acquired by Runner of type hosted even after multiple
+# attempts". This happens with the macOS arm64 runners under capacity
+# constraints. When a run of the test or Python workflows failed only in such
+# jobs, its failed jobs are re-run, which also re-runs the jobs that need them,
+# such as the PyPI deploy of a release. GitHub runs this workflow only from the
+# default branch.
+
+on:
+  workflow_run:
+    workflows:
+      - "🧪 Run Tests"
+      - "🐍 Bindings"
+    types:
+      - completed
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  rerun:
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3 }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 🔁 Re-run jobs that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          dropped=0
+          other=0
+          for id in $(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | .id'); do
+            if gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' |
+              grep -q "was not acquired by Runner"; then
+              dropped=$((dropped + 1))
+            else
+              other=$((other + 1))
+            fi
+          done
+          echo "Jobs without runner: $dropped, other failed jobs: $other"
+          if [ "$dropped" -gt 0 ] && [ "$other" -eq 0 ]; then
+            gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          fi

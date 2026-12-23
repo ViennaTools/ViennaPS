@@ -1084,17 +1084,33 @@ class Oxidation(ProcessModel):
         """
         Courant number for CFL-limited internal stepping (default 0.499).
         """
+    def setZeroThicknessStepBound(self, enable: bool) -> None:
+        """
+        Bound every internal step by the CFL step of the oxide surface speed over an oxide of zero thickness, the step bound of the program before the adaptive step (default false).
+        """
     def setCouplingIterations(self, iterations: typing.SupportsInt | typing.SupportsIndex) -> None:
         ...
     def setCouplingTolerance(self, tolerance: typing.SupportsFloat | typing.SupportsIndex) -> None:
         ...
     def setDealGroveRates(self, B: typing.SupportsFloat | typing.SupportsIndex, BoA: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
-        Override Deal-Grove B (um^2/hr) and B/A (um/hr); 0 = Arrhenius table.
+        Override Deal-Grove B (um^2/hr) and B/A (um/hr); 0 = the rate law of the ViennaLS preset (OxidationPresets.dealGroveRates).
         """
     def setDiffusionActivationVolume(self, volume: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
-        Activation volume of the oxide diffusivity on the pressure (m³). Default 4e-29 (40 Å³).
+        Activation volume of the oxide diffusivity on the pressure (m³); < 0 = the ViennaLS preset for the oxidant (default): 2.55e-29 (25.5 Å³) dry, 4.2e-29 (42 Å³) wet.
+        """
+    def setDiffusionCompressionOnly(self, enable: bool) -> None:
+        """
+        Diffusivity stress law only under compression (tension leaves D unchanged). Default: the ViennaLS preset, true; False = both signs.
+        """
+    def setFrontZoneWidth(self, width: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Conversion zone at the Si front (um): the new oxide sheds the in-plane part of its expansion there and takes the Eyring viscosity at that rate, with a tanh profile of the degree of conversion. Default 0.001 (1 nm); 0 = no zone.
+        """
+    def setThinOxideRegime(self, enable: bool) -> None:
+        """
+        Massoud thin-regime growth-rate enhancement in dry O2 (Massoud, Plummer and Irene 1985, Eq. 9 with Table I), applied to the surface reaction rate at the local oxide thickness. Dry only; default false.
         """
     @typing.overload
     def setGpuMode(self, mode: viennaps._core.GpuMode) -> None:
@@ -1172,7 +1188,7 @@ class Oxidation(ProcessModel):
         """
     def setReactionActivationVolume(self, volume: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
-        Activation volume of the interface reaction on the normal stress (m³). Default 2.5e-29 (25 Å³).
+        Activation volume of the interface reaction on the normal stress (m³); < 0 = the ViennaLS preset (default), 1e-29 (10 Å³).
         """
     def setRegrid(self, coarseDelta: typing.SupportsFloat | typing.SupportsIndex, factor: typing.SupportsFloat | typing.SupportsIndex = 2.0) -> None:
         """
@@ -1181,6 +1197,14 @@ class Oxidation(ProcessModel):
     def setShearActivationVolume(self, volume: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
         Stress-dependent oxide viscosity: shear activation volume (m³); 0 = linear viscosity. Default 3e-28 (300 Å³).
+        """
+    def setOxideViscosity(self, viscosity: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Low-stress oxide viscosity (Pa hr) at the process temperature in place of the viscosity law of the ViennaLS preset (OxidationPresets.oxideViscosity); <= 0 = that law (default).
+        """
+    def setOxideShearModulus(self, modulus: typing.SupportsFloat | typing.SupportsIndex) -> None:
+        """
+        Shear modulus (Pa) of the Maxwell oxide; 0 = purely viscous oxide, < 0 = the preset 3e10 Pa (default).
         """
     def setSiliconMaterial(self, mat: viennaps._core.Material) -> None:
         """
@@ -1208,7 +1232,7 @@ class Oxidation(ProcessModel):
         """
     def setTransferCoefficient(self, coefficient: typing.SupportsFloat | typing.SupportsIndex) -> None:
         """
-        Gas-transfer coefficient in µm/hr.
+        Gas-transfer coefficient in µm/hr; < 0 = the value of the ViennaLS presets, as in OxidationPresets.dealGroveParameters (default).
         """
 class OxideRegrowth(ProcessModel):
     def __init__(self, nitrideEtchRate: typing.SupportsFloat | typing.SupportsIndex, oxideEtchRate: typing.SupportsFloat | typing.SupportsIndex, redepositionRate: typing.SupportsFloat | typing.SupportsIndex, redepositionThreshold: typing.SupportsFloat | typing.SupportsIndex, redepositionTimeInt: typing.SupportsFloat | typing.SupportsIndex, diffusionCoefficient: typing.SupportsFloat | typing.SupportsIndex, sinkStrength: typing.SupportsFloat | typing.SupportsIndex, scallopVelocity: typing.SupportsFloat | typing.SupportsIndex, centerVelocity: typing.SupportsFloat | typing.SupportsIndex, topHeight: typing.SupportsFloat | typing.SupportsIndex, centerWidth: typing.SupportsFloat | typing.SupportsIndex, stabilityFactor: typing.SupportsFloat | typing.SupportsIndex) -> None:

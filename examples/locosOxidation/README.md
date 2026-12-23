@@ -75,16 +75,20 @@ fixed Cartesian grid:
 ∇ · (D_eff ∇C) = 0
 ```
 
-where `D_eff = D · exp(−(p − p_ref) · V_D / (k_B · T))` (see stress coupling
-below; with `V_D = 0`, the diffusivity D is constant).
+where `D_eff = D · min(1, exp(−(p − p_ref) · V_D / (k_B · T)))`. The oxide
+pressure p (compression positive) lowers the diffusivity, and tension leaves it
+unchanged (`diffusionCompressionOnly`, the default). With `V_D = 0` the
+diffusivity D is constant.
 
 **Boundary conditions:**
 
 - **At φ_Si (reaction BC):**
-  `-D ∂C/∂n = k_eff(p) · C`
+  `-D ∂C/∂n = k_eff · C`
   Oxidant is consumed by a first-order surface reaction. The effective rate
-  `k_eff(p) = k · exp(−(p − p_ref) · V_k / (k_B · T))` decreases with
-  compressive pressure.
+  `k_eff = k · exp((σ_nn + p_ref) · V_k / (k_B · T))` decreases with the
+  compressive stress σ_nn normal to the interface (tension positive). The
+  factor `k_eff / k` is clamped to [0.1, 1], so tension leaves the rate
+  unchanged.
 
 - **At φ_amb (gas-transfer BC):**
   `-D ∂C/∂n = h · (C* − C)`
@@ -142,8 +146,12 @@ k(n̂) = k_base · [1 + (r − 1) · (1 − (n̂ · ê_axis)²)]
 ```
 
 where `ê_axis` is the wafer normal (`crystalAxis`) and `r` is the ratio between
-the perpendicular-face `B/A` and the baseline wafer `B/A`. The built-in rates use
-the ladder `(100):(110):(111) = 1 : 1.45 : 1.68`, so the per-face ratios are:
+the perpendicular-face `B/A` and the baseline wafer `B/A`. The rate laws of ViennaLS
+(`OxidationPresets::dealGroveRates`, `orientationRatio`) use the ladder `(100):(110):(111) = 1 : 1.45 : 1.68`. Kao et al. (1987, Eq. 2)
+fitted the ratio 1.45 to wet oxides grown on (110) and (100) trench sidewalls,
+and the model uses it for dry oxidation as well; the ratio 1.68 between (111)
+and (100) is that of Deal (1978) and Ho et al. (1983).
+The per-face ratios are:
 
 | Wafer orientation | Baseline `B/A` | Perpendicular-face ratio `r` |
 |---|---|---|
@@ -267,6 +275,13 @@ solve until viscosities and flow agree. The momentum equation carries the full
 `OxViscosity`, the pressure (Pa, compression positive) as
 `OxMechanicsPressure`.
 
+**Conversion zone** (`setFrontZoneWidth`, default 0.001 µm): the model treats
+the Si/SiO₂ interface as a conversion zone of this width on the oxide side of
+the Si front, in which the new oxide sheds the in-plane part of its volume
+expansion by flow, with the stress-dependent viscosity above at the shear
+stress of this flow. The degree of conversion follows a tanh profile across
+the zone, and a width of 0 removes the zone.
+
 **Nitride mask (monolithic oxide + nitride mechanics):**
 
 There is no separate mask solve and no oxide/mask coupling loop: the grid
@@ -324,12 +339,13 @@ avoids a global average.
 
 ### Solve 3 — Diffusion–Deformation Coupling Loop
 
-Since the diffusion solve depends on `k_eff(p)` and the deformation solve
-produces `p`, they are iterated in a fixed-point loop (`OxidationModel`):
+Since the diffusion solve depends on the stress through `k_eff(σ_nn)` and
+`D_eff(p)` and the deformation solve produces the stress, they are iterated in
+a fixed-point loop (`OxidationModel`):
 
 ```
 for up to couplingParams.maxIterations:
-    diffusionField->apply()        // solve C using current k_eff(p)
+    diffusionField->apply()        // solve C using current k_eff, D_eff
     deformationField->apply()      // solve v, p using current C
     for each deformation node:
         p_relaxed = relax * p_new + (1−relax) * p_old
@@ -340,8 +356,8 @@ diffusionField->apply()            // one final solve at converged state
 deformationField->apply()
 ```
 
-The feedback `k_eff(p)` is the mechanism by which compressive stress at the
-mask edge reduces oxidant consumption and limits bird's beak growth. Without
+This feedback is the mechanism by which compressive stress at the mask edge
+reduces oxidant consumption and limits bird's beak growth. Without
 this coupling the bird's beak profile would be overestimated.
 
 ---
@@ -453,7 +469,7 @@ domain->insertNextLevelSetAsMaterial(maskLS, ps::Material::Si3N4, false);
 
 auto model = ps::SmartPointer<ps::Oxidation<double, 2>>::New();
 model->setTemperature(1000.);          // °C
-model->setOxidant(ps::OxidantType::Wet);
+model->setOxidant(ps::OxidantType::WET);
 model->setPressure(1.0);               // atm
 model->setOrientation(ps::SiliconOrientation::Si100);
 model->setTimeStep(0.1);               // hr; max internal step and output cadence
@@ -475,25 +491,26 @@ while (elapsed < total) {
 ### Python Usage
 
 ```python
-import viennaps2d as vps
-import viennals.d2 as ls
+import viennaps as ps
 
-model = vps.Oxidation()
+ps.setDimension(2)
+
+model = ps.Oxidation()
 model.setTemperature(1000.)
-model.setOxidant(vps.OxidantType.Wet)
+model.setOxidant(ps.OxidantType.WET)
 model.setPressure(1.0)
-model.setOrientation(vps.SiliconOrientation.Si100)
+model.setOrientation(ps.SiliconOrientation.Si100)
 model.setTimeStep(0.1)
-model.setMaskParameters(ls.OxidationPresets.siliconNitrideMask1000C())
+model.setMaskParameters(ps.ls.OxidationPresets.siliconNitrideMask1000C())
 
 elapsed = 0.0
 while elapsed < 1.0:
     dt = min(0.1, 1.0 - elapsed)
     model.setTime(dt)
     model.setTimeStep(dt)
-    vps.Process(domain, model, 0.0).apply()
+    ps.Process(domain, model, 0.0).apply()
     elapsed += dt
-    domain.saveSurfaceMesh(f"locos_{elapsed:.2f}.vtp")
+    model.saveSurfaceMesh(domain, f"locos_{elapsed:.2f}.vtp")
 ```
 
 ---
@@ -527,7 +544,7 @@ gridDelta = 0.01 µm
 | Parameter | Default | Effect |
 |---|---|---|
 | `temperature` | — | °C; sets k, D via Arrhenius fits to Deal-Grove data |
-| `oxidant` | — | `Wet` (H₂O) or `Dry` (O₂); changes pre-exponentials |
+| `oxidant` | — | `WET` (H₂O) or `DRY` (O₂); changes pre-exponentials |
 | `pressure` | 1.0 atm | Scales C\* proportionally (B and B/A both linear in pressure) |
 | `orientation` | `Si100` | `Si100`, `Si110`, `Si111`, or `PolySi`; selects the baseline `B/A` and crystal-axis correction |
 | `timeStep` | — | hr; caps each internal oxidation substep and saved shape cadence |
@@ -536,35 +553,41 @@ gridDelta = 0.01 µm
 | `couplingIterations` | 8 | Max iterations for diffusion–deformation coupling loop |
 | `couplingTolerance` | 10⁻⁶ | Relative pressure convergence threshold |
 
-For dry oxidation, the built-in Deal-Grove `B/A` table uses two Arrhenius
-regimes split at 950 °C: `E_a = 2.30 eV` below 950 °C and `E_a = 2.00 eV` at or
-above 950 °C. Wet oxidation uses a single `B/A` activation energy. `B` is treated
-as orientation-independent; `B/A` carries the `(100):(110):(111)` orientation
-ratios.
+For dry oxidation, the Deal-Grove laws of ViennaLS (`OxidationPresets::dealGroveRates`)
+use one Arrhenius law for `B`
+(772 µm²/hr, 1.23 eV) and one for `B/A` (6.23×10⁶ µm/hr for (111), 2.00 eV) at all
+temperatures, the dry O₂ constants of SUPREM-III (Ho et al. 1983). Wet oxidation
+uses the pyrogenic-steam laws of Deal (1978), Table II (`B` 386 µm²/hr, 0.78 eV;
+`B/A` 1.63×10⁸ µm/hr for (111), 2.05 eV). `B` is treated as
+orientation-independent; `B/A` carries the `(100):(110):(111)` orientation ratios.
 
-### Oxidation parameters (inside ViennaLS, set by `psOxidation`)
+### Oxidation parameters (inside ViennaLS, from `viennals::OxidationPresets`)
 
 | Parameter | Value (wet 1000 °C ⟨100⟩) | Meaning |
 |---|---|---|
-| `diffusionCoefficient` D | 0.157 µm²/hr | B/2 = 0.314/2 (parabolic rate constant) |
-| `reactionRate` k | 0.74 µm/hr | B/A (linear rate constant) |
-| `transferCoefficient` h | 100 µm/hr | Large → C ≈ C\* at ambient surface |
+| `diffusionCoefficient` D | 0.158 µm²/hr | B/2 = 0.315/2 (parabolic rate constant), `OxidationPresets::dealGroveParameters` |
+| `reactionRate` k | 0.744 µm/hr | B/A (linear rate constant) |
+| `transferCoefficient` h | 100 µm/hr | Large → C ≈ C\* at ambient surface; `OxidationPresets::gasTransferCoefficient`, `setTransferCoefficient` overrides it |
 | `equilibriumConcentration` C\* | 1 | Normalized; scales with pressure |
-| `expansionCoefficient` γ | 2.27 | SiO₂/Si molar volume ratio |
+| `expansionCoefficient` γ | 2.27 | SiO₂/Si molar volume ratio, `OxidationPresets::oxideVolumeRatio` |
 | `velocitySign` | −1 | Interface moves into silicon |
 | `stressDependentOxidation` | true | Stress-dependent kinetics on/off (`setStressDependentOxidation`) |
-| `reactionActivationVolume` V_k | 2.5×10⁻²⁹ m³ (25 Å³) | Reaction rate vs interface normal stress, `k = k₀ exp(σ_nn V_k / k_BT)`, retarding only; Kao-calibrated |
-| `diffusionActivationVolume` V_D | 4×10⁻²⁹ m³ (40 Å³) | Diffusivity vs pressure, `D = D₀ exp(−p V_D / k_BT)`; Kao-calibrated |
+| `reactionActivationVolume` V_k | 1×10⁻²⁹ m³ (10 Å³) | Reaction rate vs interface normal stress, `k = k₀ exp(σ_nn V_k / k_BT)`, retarding only; fitted to Kao et al. 1987 |
+| `diffusionActivationVolume` V_D | 2.55×10⁻²⁹ m³ (25.5 Å³) dry, 4.2×10⁻²⁹ m³ (42 Å³) wet | Diffusivity vs pressure, `D = D₀ exp(−p V_D / k_BT)`; fitted to Kao et al. 1987 per oxidant |
+| `diffusionCompressionOnly` | true | the diffusivity law acts only under compression (p > 0) and tension leaves D = D₀ (Senez et al. 1996, Eq. 1); false = both signs; config key of the same name |
+| `thinOxideRegime` | false | true: Massoud thin-regime growth-rate enhancement in dry O₂ (Massoud, Plummer and Irene, J. Electrochem. Soc. 132, 2685 (1985), Eq. 9 with Table I), dX/dt = B/(2X + A) + (B/A)(R₁ e^(−X/L₁) + R₂ e^(−X/L₂)) with R = C/(B/A), applied as a factor on the surface reaction rate at the local oxide thickness X that reproduces this law for planar growth (the extra growth consumes oxidant, so none appears under an impermeable mask); ignored for wet oxidation; config key of the same name |
 | `maskTransferCoefficient` | 0 | Nitride is a perfect oxidant block |
 
 ### Deformation parameters (inside ViennaLS)
 
 | Parameter | Value | Meaning |
 |---|---|---|
-| `viscosity` η | Arrhenius per oxidant; wet 3.0×10⁹ Pa·hr, dry 6.5×10¹¹ Pa·hr at 1000 °C | Low-stress oxide viscosity, `E_a` = 3.46 eV (wet) / 4.56 eV (dry); calibrated on Kao et al. 1987 cylinders with V_k = 25, V_D = 40, V_c = 300 Å³ |
+| `viscosity` η | Arrhenius per oxidant; wet 1.1×10¹⁰ Pa·hr, dry 3.0×10¹³ Pa·hr at 1000 °C | Low-stress oxide viscosity of ViennaLS `OxidationPresets::oxideViscosity`, `E_a` = 4.66 eV (wet) / 6.73 eV (dry); fitted to the Kao et al. 1987 cylinders together with V_k and V_D above |
 | `shearModulus` G | 3×10¹⁰ Pa | Maxwell deviatoric relaxation |
 | `stressTimeStep` Δt | per substep | Maxwell relaxation time step |
 | `shearActivationVolume` V_c | 3×10⁻²⁸ m³ (300 Å³) | Stress-dependent viscosity η₀·x/sinh x; 0 = linear |
+| `frontZoneWidth` | 0.001 µm (1 nm) | Width of the conversion zone at the Si front (`setFrontZoneWidth`); 0 = no zone |
+| `oxideViscosity` | −1 (Arrhenius law) | Config key: low-stress oxide viscosity η₀ in Pa·hr at the process temperature (`setOxideViscosity`), replacing the Arrhenius law; ≤ 0 keeps the law |
 | `mechanicsIterations` | 300 (config) | Maximum viscosity iterations (one velocity–pressure solve each) |
 | `mechanicsTolerance` | 10⁻⁴ | Relative velocity change at which the viscosity iteration stops |
 
@@ -610,8 +633,8 @@ LOCOS requires multiple physical updates because:
 
 The `timeStep` parameter caps the maximum internal substep and sets the output
 cadence. If larger than the CFL limit, the model automatically subcycles. The
-config sets `timeStep = 0.1 hr` as a practical output cadence while the CFL
-condition typically allows larger actual steps for thin oxides.
+config sets `timeStep = 0.1 hr` as the output cadence, and the CFL condition
+sets shorter internal steps, shortest while the oxide is thin and grows fast.
 
 ---
 
@@ -631,6 +654,7 @@ python3 examples/locosOxidation/locosOxidation.py config.txt
 Configuration keys in `config.txt` (lengths in µm, time in hours):
 ```
 numThreads=16
+useGpu=cpu
 gridDelta=0.01
 xExtent=1.0
 yMin=-1.0       yMax=2.0
@@ -643,6 +667,7 @@ temperature=1000.
 pressure=1.0
 oxidant=wet
 orientation=100
+outputPrefix=ps_locos
 mechanicsIterations=300
 mechanicsTolerance=1e-4
 couplingIterations=100
@@ -651,6 +676,11 @@ maskYoungModulus=270e9
 maskPoissonRatio=0.27
 maskViscosity=-1
 maskShearActivationVolume=-1
+maskIntrinsicStress=0
+diffusionCompressionOnly=1
+thinOxideRegime=0
+oxideViscosity=-1
+logLevel=info
 ```
 
 ---
@@ -659,9 +689,14 @@ maskShearActivationVolume=-1
 
 | File | Contents |
 |---|---|
-| `ps_locos_step_NNNN.vtp` | Surface mesh at each time step (Si, SiO₂, Si₃N₄) |
-| `ps_locos_after.vtp` | Final surface mesh |
-| `ps_locos_initial.vtp` | Initial surface mesh |
+| `ps_locos_step_NNN.vtp` | Surface mesh of Si, SiO₂ and Si₃N₄ at output NNN (000 is the initial state) |
+| `ps_locos_step_NNN_volume.vtu` | Volume mesh at output NNN |
+| `ps_locos_step_NNN_oxide_fields.vtp` | Oxide fields at output NNN: `OxConcentration`, `OxVelocity`, `OxMechanicsPressure`, `OxPressure`, `OxStressR0..2`, `OxCornerShear0..3`, `OxViscosity` |
+| `ps_locos_step_NNN_mask_fields.vtp` | Nitride fields at output NNN: `MaskVelocity`, `MaskStressR0..2`, `NitStressR0..2`, `NitCornerShear0..3` |
+| `ps_locos_after.vtp`, `ps_locos_after_*` | The same files at the end of the run |
+
+The C++ example names its files `ps_locos_stack_step_NNN*` and writes the end
+of the run as `ps_locos_stack_after_volume.vtu` with its two field files.
 
 Open in ParaView. Zoom into the mask edge region at x ≈ 0 to visualize the
 bird's beak profile and the nitride deflection.
@@ -677,8 +712,8 @@ bird's beak profile and the nitride deflection.
 | `lsOxidationDeformation.hpp` | Maxwell Stokes deformation on a staggered grid (sparse LU in 2-D, AMGCL in 3-D); nitride mask in the same solve |
 | `lsOxidationModel.hpp` | Pressure–concentration coupling loop |
 | `lsOxidationMask.hpp` | Nitride parameters; barrier-only mask carry |
-| `lsOxidationPresets.hpp` | Calibrated material presets (wet/dry 1000 °C) |
-| `psOxidation.hpp` | ViennaPS wrapper; Deal-Grove Arrhenius lookup; material detection |
+| `lsOxidationPresets.hpp` | Model laws and constants of the oxidation model, named presets |
+| `psOxidation.hpp` | ViennaPS wrapper; process conditions to the ViennaLS laws; material detection |
 
 ---
 
@@ -690,11 +725,16 @@ bird's beak profile and the nitride deflection.
   Oxidation*, IEEE Trans. Electron Devices **36**, 2415 (1989).
 - K. Taniguchi, M. Tanaka, C. Hamaguchi, K. Imai, *Two-Dimensional Computer
   Analysis of LOCOS Process*, J. Electrochem. Soc. **137**, 1589 (1990).
-- D.B. Kao, J.R. McVittie, W.D. Nix, K.C. Saraswat, *Two-Dimensional Thermal
+- D.-B. Kao, J.P. McVittie, W.D. Nix, K.C. Saraswat, *Two-Dimensional Thermal
   Oxidation of Silicon — I. Experiments*, IEEE Trans. Electron Devices **34**,
   1008 (1987).
+- B.E. Deal, *Thermal Oxidation Kinetics of Silicon in Pyrogenic H₂O and 5%
+  HCl/H₂O Mixtures*, J. Electrochem. Soc. **125**, 576 (1978).
+- C.P. Ho, J.D. Plummer, S.E. Hansen, R.W. Dutton, *VLSI Process
+  Modeling — SUPREM III*, IEEE Trans. Electron Devices **30**, 1438 (1983).
 - E.A. Irene, *Silicon Oxidation Studies: A Quantitative Investigation of the
   Pressure Retardation of the Thermal Oxidation of Silicon*, J. Electrochem.
   Soc. **125**, 1708 (1978).
-- H.-H. Massoud and J.D. Plummer, *Thermal Oxidation of Silicon — II*,
-  J. Electrochem. Soc. **132**, 2693 (1985).
+- H.Z. Massoud, J.D. Plummer, E.A. Irene, *Thermal Oxidation of Silicon in Dry
+  Oxygen: Growth-Rate Enhancement in the Thin Regime — I. Experimental Results*,
+  J. Electrochem. Soc. **132**, 2685 (1985).

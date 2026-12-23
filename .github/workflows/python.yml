@@ -18,7 +18,10 @@ env:
   VCPKG_COMMIT: 72d876b20f06129a1b1e0db80c7075fe3e419d7c
 
 jobs:
+  # The binding tests ran on the pull request and on master, so a release
+  # skips them.
   test-bindings:
+    if: ${{ github.event_name != 'release' }}
     strategy:
       fail-fast: false
 
@@ -27,7 +30,7 @@ jobs:
           - os: ubuntu-latest
             container: ghcr.io/viennatools/vienna-builder:cuda-suite-python
           - os: windows-latest
-          - os: macos-15-intel
+          - os: macos-26-intel
           - os: macos-latest
 
     runs-on: ${{ matrix.os }}
@@ -61,8 +64,10 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}"
 
+      # Homebrew has no bottles for Intel macOS since September 2026. There,
+      # CMake builds the bundled VTK, TBB, and Embree.
       - name: 📋 Install MacOS Dependencies
-        if: ${{ startsWith(matrix.os, 'macos-') }}
+        if: ${{ startsWith(matrix.os, 'macos-') && !endsWith(matrix.os, '-intel') }}
         run: brew install embree tbb vtk
 
       - name: 🔑 Prepare vcpkg cache key (Windows)
@@ -172,6 +177,12 @@ jobs:
             git clone --depth 1 --branch master https://github.com/ViennaTools/ViennaLS.git _viennals
             CMAKE_ARGS="${CMAKE_EXTRA}" ./venv/bin/pip install ./_viennals
             CMAKE_EXTRA="${CMAKE_EXTRA} -DCPM_ViennaLS_SOURCE=$(pwd)/_viennals"
+          fi
+          # On Intel, Embree and TBB are built from source as shared libraries.
+          # The options of the wheel build add their build folders to the rpath
+          # of the module, so that it imports from the build tree.
+          if [ "$RUNNER_ARCH" = X64 ]; then
+            CMAKE_EXTRA="${CMAKE_EXTRA} -DVIENNAPS_PACKAGE_PYTHON=ON -DVIENNAPS_IS_CI=ON"
           fi
           CMAKE_ARGS="${CMAKE_EXTRA}" ./venv/bin/pip install . --no-deps
           ./venv/bin/python -c "import viennaps; print(viennaps.__doc__)"
