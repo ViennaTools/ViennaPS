@@ -82,15 +82,31 @@ This [example](./GDSReader) tests the full GDS mask import, blurring, rotation, 
 
 ## Fin Oxidation
 
-This [example](./finOxidation) simulates thermal oxidation of a silicon fin, capturing non-uniform oxide growth and corner rounding due to crystallographic anisotropy. The image shows the initial fin on the left and the oxidized structure with its pressure field on the right.
+This [example](./finOxidation) simulates thermal oxidation of a silicon fin, with faster growth on the (110) sidewalls and slower, stress-limited growth at the corners. The image shows the oxide pressure after 0.2 hr of wet oxidation at 1000 °C, with compression positive and the initial fin dashed.
 
 <div align="center">
   <img src="../assets/fin_oxidation.png" width=700 style="background-color:white;">
 </div>
 
+## Trench Oxidation
+
+This [example](./trenchOxidation) simulates thermal oxidation of a trench in silicon. The (110) sidewalls grow faster than the floor and the top surface, and the oxide next to the corners is compressed. The image shows the oxide pressure after 0.2 hr of wet oxidation at 1000 °C, with compression positive and the initial trench dashed.
+
+<div align="center">
+  <img src="../assets/trench_oxidation.png" width=700 style="background-color:white;">
+</div>
+
+## Step Oxidation
+
+This [example](./stepOxidation) simulates thermal oxidation of a silicon step, with a convex corner at the top and a concave corner at the foot. The (110) wall grows faster than the (100) faces, and the growth slows at both corners. The image shows the oxide pressure after 0.1 hr of wet oxidation at 1000 °C, with compression positive and the initial step dashed.
+
+<div align="center">
+  <img src="../assets/step_oxidation.png" width=700 style="background-color:white;">
+</div>
+
 ## LOCOS Oxidation
 
-This [example](./locosOxidation) simulates Local Oxidation of Silicon (LOCOS), including the characteristic **bird's beak** beneath the nitride mask. The model couples oxidant diffusion with a viscoelastic Stokes flow of the oxide, solved together with the nitride mask (elastic, with creep). The image shows the oxidized material stack on the left and nitride stress and oxide pressure on the right.
+This [example](./locosOxidation) simulates Local Oxidation of Silicon (LOCOS), including the characteristic **bird's beak** beneath the nitride mask. The model couples oxidant diffusion with a viscoelastic Stokes flow of the oxide, solved together with the nitride mask (elastic, with creep). The image shows the oxide pressure at the nitride edge after 0.1 hr of wet oxidation at 1000 °C, with compression positive and the initial silicon surface and nitride dashed.
 
 <div align="center">
   <img src="../assets/locos.png" width=700 style="background-color:white;">

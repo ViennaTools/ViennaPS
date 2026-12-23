@@ -14,7 +14,7 @@
 
 </div>
 
-ViennaPS is a header-only C++ library for process and topography simulation in microelectronic fabrication. It models the evolution of 2D and 3D surfaces during etching, deposition, oxidation, and related steps, combining advanced level-set methods for surface evolution with Monte Carlo ray tracing for flux calculation and physics-based solvers for coupled processes. The oxidation model couples oxidant diffusion and viscous flow with nitride mask deformation.
+ViennaPS is a header-only C++ library for process and topography simulation in microelectronic fabrication. It models the evolution of 2D and 3D surfaces during etching, deposition, oxidation, and related steps, combining advanced level-set methods for surface evolution with Monte Carlo ray tracing for flux calculation and physics-based solvers for coupled processes. The oxidation model couples stress-dependent oxidant diffusion and interface reaction with the viscoelastic flow of the oxide and the deformation of the nitride mask.
 
 ViennaPS supports both physics-based process models and fast emulation approaches, enabling flexible and efficient development of semiconductor processes. It can be easily integrated into existing C++ projects and also provides Python bindings for use in Python-based workflows. The library is actively developed and continuously improved to address the needs of process and topography simulation in microelectronics.
 
@@ -180,7 +180,9 @@ See the [examples README](examples/README.md) for build and run instructions, de
 | [Selective Epitaxy](examples/README.md#selective-epitaxy) | Crystallographic SiGe growth on a silicon substrate. | <img src="assets/epitaxy.png" alt="Selective Epitaxy" width="200" height="120"> |
 | [Redeposition During Selective Etching](examples/README.md#redeposition-during-selective-etching) | Byproduct transport and oxide regrowth in a Si₃N₄/SiO₂ stack. | <img src="assets/redeposition.gif" alt="Redeposition During Selective Etching" width="200" height="120"> |
 | [GDS Mask Import](examples/README.md#gds-mask-import-example) | GDS mask transformations and conversion to level sets. | <img src="assets/masks.png" alt="GDS Mask Import" width="200" height="120"> |
-| [Fin Oxidation](examples/README.md#fin-oxidation) | Thermal oxidation of a silicon fin with anisotropic growth. | <img src="assets/fin_oxidation.png" alt="Fin Oxidation" width="200" height="120"> |
+| [Fin Oxidation](examples/README.md#fin-oxidation) | Thermal oxidation of a silicon fin with orientation-dependent growth and stress-limited corners. | <img src="assets/fin_oxidation.png" alt="Fin Oxidation" width="200" height="120"> |
+| [Trench Oxidation](examples/README.md#trench-oxidation) | Thermal oxidation of a silicon trench with compressed oxide at the corners. | <img src="assets/trench_oxidation.png" alt="Trench Oxidation" width="200" height="120"> |
+| [Step Oxidation](examples/README.md#step-oxidation) | Thermal oxidation of a silicon step with one convex and one concave corner. | <img src="assets/step_oxidation.png" alt="Step Oxidation" width="200" height="120"> |
 | [LOCOS Oxidation](examples/README.md#locos-oxidation) | Local oxidation beneath a nitride mask with bird's beak formation. | <img src="assets/locos.png" alt="LOCOS Oxidation" width="200" height="120"> |
 
 ## Publications Using ViennaPS

@@ -9,10 +9,10 @@
 # dimensions: 2 (default) or 3. For 3D, zExtent (default: xExtent) sets
 # the half-depth of the domain in the extrusion direction.
 #
-# Grid sizing guide (the Cartesian solve scales as N^D):
-#   2D: gridDelta=0.025 is fine (~24k points across domain)
-#   3D: gridDelta=0.05  ->  ~3M points (practical for 3D)
-#       gridDelta=0.1   -> ~384k points (fast 3D test)
+# Grid sizing: the coupled solve starts once the oxide spans three grid
+# cells, and until then the oxide grows by the 1-D Deal-Grove law.  Keep
+# gridDelta well below a third of the final oxide thickness (0.065 um after
+# 0.1 hr wet at 1000 C).  The solve grid scales as (L/gridDelta)^D.
 # Override the solver limit with maxGridPoints if needed.
 
 numThreads=16

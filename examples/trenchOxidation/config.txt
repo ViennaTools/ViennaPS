@@ -9,10 +9,10 @@
 # the half-depth of the domain; the trench is extruded symmetrically in Z
 # (slot geometry).
 #
-# Grid sizing guide:
-#   2D: gridDelta=0.025 gives ~24k points across the domain
-#   3D: gridDelta=0.05  ->  ~3M points (practical for 3D)
-#       gridDelta=0.1   -> ~384k points (fast 3D test)
+# Grid sizing: the coupled solve starts once the oxide spans three grid
+# cells, and until then the oxide grows by the 1-D Deal-Grove law.  Keep
+# gridDelta well below a third of the final oxide thickness (0.117 um after
+# 0.2 hr wet at 1000 C).  The solve grid scales as (L/gridDelta)^D.
 
 numThreads=16
 dimensions=2

@@ -38,8 +38,7 @@ In LOCOS, three effects simultaneously break the 1D assumption:
 3. **Mask bending.** The growing oxide pushes the nitride upward from below.
    The nitride deflects at the mask edge, producing a curved contact profile
    that changes the oxide/mask contact geometry and traction distribution as
-   oxidation proceeds. Neglecting mask bending underestimates the bird's beak
-   penetration by 20–30%.
+   oxidation proceeds.
 
 ---
 
@@ -307,11 +306,12 @@ points inside the nitride join the deformation solve (equations above).
   (or `auto`) moves the diffusion solve to the GPU from 20 000 nodes, and in
   3-D also the velocity-pressure solve.
 
-On this example (0.1 h) the oxide grown per silicon consumed is 2.32 in the
-bird's beak (−0.3 < x < 0 µm), 2.28 at the edge (0 < x < 0.1 µm) and 2.27 in
-the open window, 2.275 overall (target 2.27): oxide flows from the edge into
-the beak. The oxide pressure stays within about ±2 GPa; the nitride carries
-−5.3 to +1.9 GPa in bending.
+On this example (0.1 h) the oxide grown per silicon consumed is 2.23 in the
+bird's beak (−0.3 < x < 0 µm), 2.29 at the edge (0 < x < 0.1 µm) and 2.27 in
+the open window, 2.272 overall against the volume ratio of 2.27, so oxide flows
+from the bird's beak towards the mask edge. The oxide pressure ranges from
+−0.9 to 1.3 GPa, and the horizontal stress in the nitride from −2.6 to
+0.7 GPa.
 
 With `maskBarrierOnly=true` the mask is withheld from the mechanics: the oxide
 expands as at a free surface and carries the mask along (exact for a
@@ -347,14 +347,19 @@ a fixed-point loop (`OxidationModel`):
 for up to couplingParams.maxIterations:
     diffusionField->apply()        // solve C using current k_eff, D_eff
     deformationField->apply()      // solve v, p using current C
-    for each deformation node:
-        p_relaxed = relax * p_new + (1−relax) * p_old
-        diffusionField->setPressure(index, p_relaxed)
-    residual = max|Δp| / max(max|p|, k_B T / V)
-    if residual < couplingParams.tolerance: break
-diffusionField->apply()            // one final solve at converged state
-deformationField->apply()
+    θ = Aitken factor of the last two iterates, clamped to [0.1, 1]
+    for each oxide node:
+        blended = θ · new + (1 − θ) · old      // pressure and stress
+    residual = max(max|Δp| / max(max|p|, k_B T / V_D),
+                   max|Δσ_nn| / max(max|σ_nn|, k_B T / V_k))
+    if residual < couplingParams.tolerance: break   // keep the last solves
+    for each oxide node:
+        diffusionField->setPressure(index, blended pressure)
+        diffusionField->setStress(index, blended stress)
 ```
+
+The interface normal stress σ_nn is the one the reaction law uses. On
+convergence the advection uses the velocities of the last solves.
 
 This feedback is the mechanism by which compressive stress at the mask edge
 reduces oxidant consumption and limits bird's beak growth. Without
@@ -402,13 +407,16 @@ Each call to `applyCFLLimited(requestedTime, cflFactor)` performs:
    viscoelastic stress at the actual step size.
 5. **Advect** the three interfaces by `actual_dt`.
 
-The initial seed step for the outer CFL loop is pre-estimated from the Deal-Grove
-B/A rate:
+The first step of a run is estimated from the Deal-Grove B/A rate and capped
+at 0.004 hr (`setInitialTimeStep` replaces this cap):
 ```
-seed_dt = cflFactor · Δx / ((β−1)/β · B/A)
+seed_dt = min(cflFactor · Δx / ((β−1)/β · B/A), 0.004 hr)
 ```
-Subsequent steps reuse the last solved max velocity so the CFL condition adapts
-as the oxide thickens (velocity slows down over time).
+Each later step is the CFL step of the largest velocity of the last solve, at
+most twice the previous step, so the step grows as the oxide thickens and its
+growth slows down. A process call that continues a run starts from the step
+the previous call reached. A coupled solve that does not converge halves the
+step, up to 16 times.
 
 ### Warm-Start Persistence Across Substeps
 
@@ -532,7 +540,7 @@ Without it, nodes exactly at the mask bottom may be misclassified.
 ```
 Domain:   x ∈ [−1, 1] µm   REFLECTIVE boundaries
           y ∈ [−1, 2] µm   INFINITE boundaries
-gridDelta = 0.01 µm
+gridDelta = 0.005 µm
 ```
 
 ---
@@ -550,8 +558,8 @@ gridDelta = 0.01 µm
 | `timeStep` | — | hr; caps each internal oxidation substep and saved shape cadence |
 | `setCFLFactor` | 0.499 | Courant number; `actual_dt ≤ cflFactor · Δx / max_vel` |
 | `maxGridPoints` | 5×10⁶ | Memory limit for the Cartesian oxide solve grid |
-| `couplingIterations` | 8 | Max iterations for diffusion–deformation coupling loop |
-| `couplingTolerance` | 10⁻⁶ | Relative pressure convergence threshold |
+| `couplingIterations` | 30 | Max iterations for diffusion-deformation coupling loop (the config sets 100) |
+| `couplingTolerance` | 0.05 | Relative change of the pressure and the interface normal stress at which the coupling loop stops (the config sets 0.02) |
 
 For dry oxidation, the Deal-Grove laws of ViennaLS (`OxidationPresets::dealGroveRates`)
 use one Arrhenius law for `B`
@@ -588,7 +596,7 @@ orientation-independent; `B/A` carries the `(100):(110):(111)` orientation ratio
 | `shearActivationVolume` V_c | 3×10⁻²⁸ m³ (300 Å³) | Stress-dependent viscosity η₀·x/sinh x; 0 = linear |
 | `frontZoneWidth` | 0.001 µm (1 nm) | Width of the conversion zone at the Si front (`setFrontZoneWidth`); 0 = no zone |
 | `oxideViscosity` | −1 (Arrhenius law) | Config key: low-stress oxide viscosity η₀ in Pa·hr at the process temperature (`setOxideViscosity`), replacing the Arrhenius law; ≤ 0 keeps the law |
-| `mechanicsIterations` | 300 (config) | Maximum viscosity iterations (one velocity–pressure solve each) |
+| `mechanicsIterations` | 200 (the config sets 300) | Maximum viscosity iterations (one velocity-pressure solve each) |
 | `mechanicsTolerance` | 10⁻⁴ | Relative velocity change at which the viscosity iteration stops |
 
 ### Mask parameters (`setMaskParameters` on `ps::Oxidation`)
@@ -599,6 +607,7 @@ orientation-independent; `B/A` carries the `(100):(110):(111)` orientation ratio
 | `poissonRatio` ν | 0.27 | Si₃N₄ Poisson's ratio; sets λ/μ of the nitride |
 | `viscosity` η_N | 1.4×10¹¹ Pa·hr at 1000 °C | Maxwell creep of the deviatoric stress (Senez 1996, Table II: 800-1100 °C); 0 = elastic |
 | `shearActivationVolume` V_N | 1.7×10⁻²⁸ m³ (170 Å³) at 1000 °C | Eyring η_N·x/sinh x; 0 = linear |
+| `intrinsicStress` | 0 | Built-in film stress in Pa, tension positive, equibiaxial in the film plane (config key `maskIntrinsicStress`) |
 
 Without `setMaskParameters` the mask takes the Si₃N₄ values at the process
 temperature (`OxidationPresets::siliconNitrideMask`).
@@ -607,19 +616,22 @@ temperature (`OxidationPresets::siliconNitrideMask`).
 
 ## What to Expect from the Simulation
 
-After 0.1 hr of wet oxidation at 1000 °C, 1 atm, with 0.03 µm pad oxide:
+After 0.1 hr of wet oxidation at 1000 °C and 1 atm, with 30 nm of pad oxide
+and the 5 nm grid of the configuration:
 
-- **Open window:** ~0.07 µm additional oxide grows; the ambient surface rises
-  ~0.04 µm and the Si interface sinks ~0.03 µm.
-- **Bird's beak:** Oxide extends under the mask edge, tapering from the
-  open-window thickness to zero over ~2–4× the pad oxide thickness.
-- **Mask deflection:** Nitride bottom curves upward by ~0.005–0.01 µm at the
-  mask edge.
-- **Oxidant suppression:** Concentration under the mask center is less than
-  0.01% of the open-window value.
-
-The planar Deal-Grove estimate (`estimatePlanarOxideThickness()`) gives the
-open-window thickness to within ~5%, serving as a consistency check.
+- In the open window 58 nm of oxide grows on the pad oxide, to 88 nm in
+  total, as the planar Deal-Grove estimate (`estimatePlanarOxideThickness()`)
+  printed by the example, 0.0882 µm. The oxide surface rises by 33 nm, and the
+  Si interface sinks by 26 nm.
+- Under the nitride the oxide thickens from the 30 nm pad oxide to 57 nm at
+  10 nm from the mask edge. This extra oxide falls to half 84 nm under the mask
+  and to a tenth 220 nm under the mask. At the mask edge the Si interface sinks
+  by 13 nm, half of its sink in the open window.
+- The bottom of the nitride rises by 14 nm at 10 nm from the mask edge, by
+  3 nm at 150 nm, and by less than 1 nm beyond 300 nm.
+- The oxidant concentration at the Si interface is 0.70 of its equilibrium
+  value in the open window, 0.37 at the mask edge, 0.09 at 100 to 200 nm under
+  the mask, and 7×10⁻⁶ next to the symmetry plane at x = −1 µm.
 
 ---
 
@@ -633,8 +645,8 @@ LOCOS requires multiple physical updates because:
 
 The `timeStep` parameter caps the maximum internal substep and sets the output
 cadence. If larger than the CFL limit, the model automatically subcycles. The
-config sets `timeStep = 0.1 hr` as the output cadence, and the CFL condition
-sets shorter internal steps, shortest while the oxide is thin and grows fast.
+config sets `timeStep = 0.01 hr` as the output cadence, and the CFL condition
+sets shorter internal steps, two per output in this example.
 
 ---
 
@@ -655,14 +667,14 @@ Configuration keys in `config.txt` (lengths in µm, time in hours):
 ```
 numThreads=16
 useGpu=cpu
-gridDelta=0.01
+gridDelta=0.005
 xExtent=1.0
 yMin=-1.0       yMax=2.0
 padOxideThickness=0.03
 maskThickness=0.05
 maskEdge=0.0
 oxidationTime=0.1
-timeStep=0.1
+timeStep=0.01
 temperature=1000.
 pressure=1.0
 oxidant=wet

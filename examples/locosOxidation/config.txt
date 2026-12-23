@@ -6,10 +6,8 @@
 #   The mask covers x < maskEdge (default 0); the open window is x > maskEdge.
 #   Bird's-beak oxide grows laterally under the mask edges.
 #
-# Grid sizing guide:
-#   gridDelta=0.01 -> ~100k nodes (high-quality bird's beak)
-#   gridDelta=0.05  ->  ~25k nodes (default, good quality)
-#   gridDelta=0.1   ->   ~6k nodes (fast test)
+# Grid sizing: the pad oxide must span at least three grid cells, so
+# gridDelta <= 0.01 for the 0.03 um pad oxide.
 
 numThreads=16
 useGpu=cpu
