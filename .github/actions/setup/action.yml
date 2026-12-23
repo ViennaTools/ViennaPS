@@ -47,7 +47,9 @@ runs:
       if: ${{ startsWith(inputs.os, 'macos-') }}
       shell: bash
       run: |
-        brew install git-lfs || true
+        # The runner image ships git-lfs. Upgrading it through Homebrew compiles
+        # LLVM on Intel macOS, which has no bottles since September 2026.
+        command -v git-lfs >/dev/null || brew install git-lfs || true
         sudo git lfs install --system
         git config --global core.autocrlf false
         echo "GIT_LFS_SKIP_SMUDGE=1" >> "$GITHUB_ENV"

@@ -18,7 +18,7 @@ jobs:
           - Debug
 
         os:
-          - macos-15-intel
+          - macos-26-intel
           - macos-latest
 
         include:
@@ -92,8 +92,15 @@ jobs:
           New-Item -ItemType Directory -Force -Path "${{ env.VCPKG_DEFAULT_BINARY_CACHE }}"
 
       - name: 📋 Install MacOS Dependencies
-        if: ${{ startsWith(matrix.os, 'macos-') }}
+        if: ${{ startsWith(matrix.os, 'macos-') && !endsWith(matrix.os, '-intel') }}
         run: brew install vtk embree tbb
+
+      # Homebrew has no bottles for Intel macOS since September 2026 and would
+      # compile VTK with Qt and Embree with LLVM from source. There, CMake builds
+      # the bundled VTK, TBB, and Embree instead, on all cores.
+      - name: ⚙️ Parallel Build (MacOS Intel)
+        if: ${{ endsWith(matrix.os, '-intel') }}
+        run: echo "CMAKE_BUILD_PARALLEL_LEVEL=$(sysctl -n hw.ncpu)" >> "$GITHUB_ENV"
 
       - name: 🔑 Prepare vcpkg cache key (Windows)
         if: ${{ matrix.os == 'windows-latest' }}
