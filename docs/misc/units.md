@@ -46,4 +46,4 @@ vps.Time.setUnit("min") # or "minute"
 
 * [Ion implantation]({% link models/prebuilt/ionImplantation.md %}) takes dose in ions/cm² and tilt in degrees. Set the geometry length unit explicitly with `setLengthUnit` (centimeters per unit; `1e-7` for nm). Concentrations are stored per geometry unit cubed by default.
 * [Annealing]({% link models/prebuilt/anneal.md %}) takes temperature in kelvin and duration in seconds. Diffusivities use geometry unit²/s, activation energies use eV, and concentration parameters must match the cell-set fields.
-* [Thermal oxidation]({% link models/prebuilt/oxidation.md %}) uses degrees Celsius, hours, and micrometers for its temperature, time, and geometry controls.
+* [Thermal oxidation]({% link models/prebuilt/oxidation.md %}) uses degrees Celsius, hours, micrometers, and atmospheres for its temperature, time, geometry, and ambient pressure controls.

@@ -28,7 +28,7 @@ include(cmake/CPM.cmake) # Download from https://github.com/cpm-cmake/CPM.cmake/
 
 CPMAddPackage(
     NAME ViennaPS
-    VERSION 4.7.0
+    VERSION 4.8.0
     GIT_REPOSITORY "https://github.com/ViennaTools/ViennaPS.git")
 
 add_executable(my_executable main.cpp)
@@ -111,8 +111,8 @@ python python/scripts/install_ViennaPS.py --viennals-dir ../ViennaLS
 
 GPU support is enabled by default in this script. On systems with a compatible
 CUDA toolkit, this builds ViennaPS and ViennaLS with GPU support, enabling GPU
-ray tracing in ViennaPS and the GPU BiCGSTAB solver used by the oxidation
-model. For a CPU-only setup, pass:
+ray tracing in ViennaPS and the GPU solves of the oxidation model. For a
+CPU-only setup, pass:
 
 ```bash
 python python/scripts/install_ViennaPS.py --no-gpu
@@ -124,7 +124,7 @@ We recommend using [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) to consum
 
 * Installation with CPM
   ```cmake
-  CPMAddPackage("gh:viennatools/viennaps@4.7.0")
+  CPMAddPackage("gh:viennatools/viennaps@4.8.0")
   ```
 
 * With a local installation

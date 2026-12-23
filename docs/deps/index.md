@@ -21,7 +21,7 @@ required for these dependencies**:
 Provides the level-set algorithms used for topography evolution, geometry
 operations, and surface/volume mesh generation. ViennaLS also provides the
 physics solver stack used by the ViennaPS thermal oxidation model, including
-the coupled oxidant diffusion, viscous oxide-flow, stress/pressure, and nitride
+the coupled oxidant diffusion, viscoelastic oxide flow, stress/pressure, and nitride
 mask-deformation solves needed for LOCOS and trench oxidation simulations.
 
 ViennaLS integrates the Visualization Toolkit (VTK) for geometry import/export,

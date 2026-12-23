@@ -63,7 +63,7 @@ python python/scripts/install_ViennaTools.py
 Or download the script directly from a tagged release:
 
 ```sh
-wget https://raw.githubusercontent.com/ViennaTools/ViennaPS/refs/tags/v4.7.0/python/scripts/install_ViennaTools.py
+wget https://raw.githubusercontent.com/ViennaTools/ViennaPS/refs/tags/v4.8.0/python/scripts/install_ViennaTools.py
 python3 install_ViennaTools.py
 ```
 
@@ -100,7 +100,7 @@ include("cmake/cpm.cmake") # Include CPM.cmake (get from: https://github.com/cpm
 
 CPMFindPackage(
   NAME ViennaPS
-  VERSION 4.7.0
+  VERSION 4.8.0
   GIT_REPOSITORY "https://github.com/ViennaTools/ViennaPS"
   OPTIONS "VIENNAPS_USE_GPU ON")
 
@@ -122,7 +122,7 @@ or `"auto"`). `GpuMode::Cpu` is the default, `GpuMode::Auto` uses the GPU when
 one is usable and falls back to the CPU otherwise, and `GpuMode::Gpu` requires
 the GPU. See [Thermal Oxidation]({% link models/prebuilt/oxidation.md %}).
 
-ViennaPS uses ViennaLS 5.10.0 in its CMake dependency configuration. GPU Python
+ViennaPS uses ViennaLS 5.11.0 in its CMake dependency configuration. GPU Python
 builds package the required ViennaLS GPU library (`libViennaLS_GPU.so` on
 Linux) alongside the extension. Keep locally built ViennaLS and ViennaPS
 packages compatible when updating an installation.

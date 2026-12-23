@@ -57,7 +57,7 @@ For C++ projects, ViennaPS is usually consumed with
 [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake):
 
 ```cmake
-CPMAddPackage("gh:viennatools/viennaps@4.7.0")
+CPMAddPackage("gh:viennatools/viennaps@4.8.0")
 target_link_libraries(${PROJECT_NAME} PUBLIC ViennaTools::ViennaPS)
 ```
 
@@ -99,7 +99,8 @@ support.
 ## GPU Acceleration
 
 ViennaPS supports experimental GPU acceleration for ray tracing and for the
-diffusion solver in the physics-based oxidation model. GPU builds require a
+diffusion solve and the 3D mechanics solve of the physics-based oxidation model.
+GPU builds require a
 CUDA-capable system. See [Installing the GPU Module]({% link inst/gpu.md %})
 for details.
 

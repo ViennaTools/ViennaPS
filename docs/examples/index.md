@@ -50,6 +50,7 @@ examples also provide a Python script using the ViennaPS bindings.
 | **Sputter Deposition**<br/>[![]({% link assets/examples/sputterDepo.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/sputterDeposition) | **Stack Etching**<br/>[![]({% link assets/examples/stackEtching.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/stackEtching) |
 | **TEOS Trench Deposition**<br/>[![]({% link assets/examples/TEOS.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/TEOSTrenchDeposition) | **Trench Deposition**<br/>[![]({% link assets/examples/trenchDepo.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/trenchDeposition) |
 | **Fin Oxidation**<br/>[![]({% link assets/examples/finOxidation.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/finOxidation) | **LOCOS Oxidation**<br/>[![]({% link assets/examples/locos.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/locosOxidation) |
+| **Trench Oxidation**<br/>[![]({% link assets/examples/trenchOxidation.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/trenchOxidation) | **Step Oxidation**<br/>[![]({% link assets/examples/stepOxidation.png %})](https://github.com/ViennaTools/ViennaPS/tree/master/examples/stepOxidation) |
 
 More Examples:
 * [Custom Example Process](https://github.com/ViennaTools/ViennaPS/tree/master/examples/exampleProcess)
@@ -58,10 +59,6 @@ More Examples:
 * [GDS Reader](https://github.com/ViennaTools/ViennaPS/tree/master/examples/GDSReader)
 * [Interpolation Demo](https://github.com/ViennaTools/ViennaPS/tree/master/examples/interpolationDemo)
 * [Oxide Regrowth](https://github.com/ViennaTools/ViennaPS/tree/master/examples/oxideRegrowth)
-* [Step Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/stepOxidation)
-* [Fin Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/finOxidation)
-* [Trench Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/trenchOxidation)
-* [LOCOS Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/locosOxidation)
 * [Neutral Transport Cylinder](https://github.com/ViennaTools/ViennaPS/tree/master/examples/neutralTransportCylinder)
 * [Surface Diffusion](https://github.com/ViennaTools/ViennaPS/tree/master/examples/surfaceDiffusion)
 * [SiGe Selective Etching](https://github.com/ViennaTools/ViennaPS/tree/master/examples/SiGeSelectiveEtching)

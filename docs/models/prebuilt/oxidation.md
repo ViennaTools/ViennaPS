@@ -14,26 +14,31 @@ nav_order: 14
 ```
 ---
 
-`Oxidation` models thermal silicon oxidation using the coupled oxidation solver
-provided by ViennaLS. The model exposes process-level controls such as furnace
-temperature, oxidation time, oxidant species, pressure, and crystal orientation,
-while the underlying solver handles oxidant diffusion, the reaction at the
-Si/SiO2 interface, and the flow of the growing oxide.
+`Oxidation` models the thermal oxidation of silicon in 2D and 3D using the
+coupled oxidation solver of ViennaLS. The model exposes process-level controls
+such as furnace temperature, oxidation time, oxidant species, pressure, and
+crystal orientation, while the underlying solver handles oxidant diffusion, the
+reaction at the Si/SiO2 interface, and the flow of the growing oxide.
 
 Unlike most particle- or velocity-field-based process models, `Oxidation`
 manages its own physics. It is applied through the normal `Process` interface,
 but the model internally performs the required coupled diffusion and deformation
-steps. The oxidation time is set with `setTime`; a duration passed to `Process`
-is not used.
+steps. The oxidation time is set with `setTime`, and a duration passed to
+`Process` is not used.
 
 ## Physical Model
 
-The growth rate follows the Deal-Grove linear-parabolic model. Built-in
-Arrhenius rate constants cover dry oxidation (`O2`) and wet oxidation (`H2O`) of
-lightly doped silicon at 1 atm, and `setDealGroveRates` replaces them with
-measured values. The linear rate depends on the wafer orientation and on the
-local direction of the silicon surface, so sidewalls and corners oxidize at
-their own rates.
+The growth rate follows the Deal-Grove linear-parabolic model. The built-in rate
+constants are Arrhenius laws for lightly doped silicon at 1 atm, those of
+SUPREM-III (Ho et al., 1983) for dry oxidation (`O2`) and those of Deal (1978),
+measured at 900 to 1100 °C, for wet oxidation in pyrogenic steam (`H2O`). The
+model uses these laws from 700 to 1200 °C and warns outside this range, where
+they are extrapolated. `setDealGroveRates` replaces them with measured values.
+The linear rate B/A
+depends on the wafer orientation and on the local direction of the silicon
+surface, in the ratios 1 : 1.45 : 1.68 for (100), (110), and (111) faces, so
+sidewalls and corners oxidize at their own rates. On a (100) wafer, vertical
+sidewalls oxidize as (110) faces.
 
 During each internal time step, the solver computes:
 
@@ -45,12 +50,25 @@ During each internal time step, the solver computes:
   (Sutardja and Oldham, 1989), and
 * stress feedback on the reaction rate and the oxidant diffusivity.
 
+The silicon turns into oxide in a conversion zone of 1 nm at the Si/SiO2
+interface. In this zone the new oxide sheds the in-plane part of its volume
+expansion by viscous flow, with the stress-dependent viscosity at the shear
+stress of this flow.
+
 The stress feedback is on by default. Compressive stress normal to the Si/SiO2
-interface slows the reaction, and pressure in the oxide slows the diffusion of
-the oxidant. The default activation volumes and the oxide viscosity were
-calibrated together on the oxidation of curved silicon surfaces measured by Kao
-et al. (1987), for wet oxidation at 800–1200 °C and dry oxidation at
-900–1200 °C.
+interface slows the reaction, with an activation volume of 10 Å³, down to at
+most a tenth of the stress-free rate. Compressive pressure in the oxide slows
+the diffusion of the oxidant, with an activation volume of 42 Å³ for wet and
+25.5 Å³ for dry oxidation, and tension leaves the diffusivity unchanged. The
+low-stress viscosity of the oxide follows an Arrhenius law with 1.1×10¹⁰ Pa·hr
+for wet and 3.0×10¹³ Pa·hr for dry oxide at 1000 °C and activation energies of
+4.66 eV and 6.73 eV, and the shear modulus of the oxide is 3×10¹⁰ Pa (Spinner,
+1956). The activation volumes and the viscosity law were calibrated together on
+the oxidized silicon cylinders of Kao et al. (1987), wet at 800 to 1200 °C and
+dry at 900 to 1200 °C.
+
+For dry oxidation, `setThinOxideRegime` adds the growth-rate enhancement of
+thin oxides measured by Massoud et al. (1985) at 800 to 1000 °C.
 
 If a Si3N4 mask is present in the material stack, the model activates LOCOS
 physics. The mask blocks the oxidant and becomes part of the same mechanics
@@ -68,10 +86,11 @@ documentation.
 The domain must contain a silicon material level set, typically `Material::Si`
 or `Material::BulkSi`. If no SiO2 level set is present, the model creates an
 initial oxide of `setInitialOxideThickness` (default 2 nm) on top of the stack,
-except where a mask covers the silicon; a thickness of 0 starts from bare
-silicon. While the oxide is thinner than three grid cells, it grows by the
-one-dimensional Deal-Grove law, and the full solve takes over once the grid
-resolves it.
+except where a mask covers the silicon. A thickness of 0 starts from bare
+silicon. While the oxide is thinner than three grid cells, every point of the
+silicon surface grows it by the one-dimensional Deal-Grove law with the linear
+rate of its orientation, and the full solve takes over once the grid resolves
+the oxide. The time of this start-up counts towards the oxidation time.
 
 Common material roles are:
 
@@ -88,7 +107,7 @@ The material roles can be overridden with `setSiliconMaterial`,
 
 | Method | Description |
 |--------|-------------|
-| `setTemperature(temperatureC)` | Furnace temperature in degrees Celsius, 800–1200 °C (default 1000). |
+| `setTemperature(temperatureC)` | Furnace temperature in degrees Celsius (default 1000). The model warns outside 700 to 1200 °C. |
 | `setTime(timeHr)` | Total oxidation time in hours (default 1). |
 | `setOxidant(oxidant)` | Oxidant species: `OxidantType::DRY` (default) or `OxidantType::WET`. Also accepts `"dry"`, `"O2"`, `"wet"`, or `"H2O"`. |
 | `setPressure(pressureAtm)` | Ambient pressure in atm; scales both linear and parabolic rates (default 1). |
@@ -99,17 +118,23 @@ The material roles can be overridden with `setSiliconMaterial`,
 | `setTimeStep(dtHr)` | Optional maximum internal time step in hours (default 0: no limit). The actual step remains CFL-limited. |
 | `setInitialTimeStep(dtHr)` | Maximum length of the first internal time step in hours (0 = default of 0.004). |
 | `setCFLFactor(factor)` | CFL factor for internal interface motion, between 0.001 and 0.499 (default 0.499). |
+| `setZeroThicknessStepBound(enable)` | Bounds every internal time step by the CFL step of the oxide surface speed over an oxide of zero thickness, which fixes the step on a given grid (default false: the step follows the largest interface speed of the last solve). |
 | `setMaxGridPoints(maxGridPoints)` | Caps the Cartesian grid size used by the ViennaLS solves (default 5,000,000). |
-| `setRegrid(coarseDelta, factor)` | Resamples all level sets once to the coarser grid spacing `coarseDelta` (µm) when the thinnest oxide exceeds `factor` × `coarseDelta` (`factor` defaults to 2). A spacing of 0 disables it (default). |
+| `setRegrid(coarseDelta, factor)` | Resamples all level sets once to the coarser grid spacing `coarseDelta` (µm) when the thinnest oxide exceeds `factor` × `coarseDelta` (`factor` defaults to 2). The stress history and the solver fields carry over to the coarse grid. A spacing of 0 disables it (default). |
 
 ## Stress and Solver Controls
 
 | Method | Description |
 |--------|-------------|
 | `setStressDependentOxidation(enable)` | Turns the stress feedback on the reaction and diffusion on (default) or off. The oxide mechanics, including the stress-dependent viscosity, are unaffected. |
-| `setReactionActivationVolume(volume)` | Activation volume in m³ for the effect of the interface normal stress on the reaction rate (default 2.5e-29, i.e. 25 Å³). |
-| `setDiffusionActivationVolume(volume)` | Activation volume in m³ for the effect of the oxide pressure on the oxidant diffusivity (default 4e-29, i.e. 40 Å³). |
-| `setShearActivationVolume(volume)` | Shear activation volume in m³ of the stress-dependent oxide viscosity (default 300 Å³; 0 = linear viscosity). |
+| `setReactionActivationVolume(volume)` | Activation volume in m³ for the effect of the interface normal stress on the reaction rate (default 1e-29, i.e. 10 Å³). |
+| `setDiffusionActivationVolume(volume)` | Activation volume in m³ for the effect of the oxide pressure on the oxidant diffusivity (default 4.2e-29, i.e. 42 Å³, for wet and 2.55e-29, i.e. 25.5 Å³, for dry oxidation). |
+| `setDiffusionCompressionOnly(enable)` | The diffusivity law acts only under compression, and tension leaves the diffusivity unchanged (default true). With false, tension raises the diffusivity. |
+| `setShearActivationVolume(volume)` | Shear activation volume in m³ of the stress-dependent oxide viscosity (default 3e-28, i.e. 300 Å³; 0 = linear viscosity). |
+| `setOxideViscosity(viscosity)` | Low-stress oxide viscosity in Pa·hr at the process temperature, in place of the Arrhenius law (default: the law, 1.1e10 Pa·hr wet and 3.0e13 Pa·hr dry at 1000 °C). A value of 0 or below keeps the law. |
+| `setOxideShearModulus(modulus)` | Shear modulus of the Maxwell oxide in Pa (default 3e10; 0 = purely viscous oxide). |
+| `setFrontZoneWidth(width)` | Width of the conversion zone at the Si/SiO2 interface in µm (default 0.001; 0 = no zone). |
+| `setThinOxideRegime(enable)` | Thin-regime growth-rate enhancement of Massoud et al. (1985) for dry oxidation, fitted at 800 to 1000 °C (default false). It is ignored, with a warning, for wet oxidation. |
 | `setCouplingIterations(iterations)` | Maximum outer diffusion-deformation coupling iterations (default 30). |
 | `setCouplingTolerance(tolerance)` | Convergence tolerance for the outer coupling loop (default 0.05). It should not be tighter than the mechanics tolerance. |
 | `setMechanicsIterations(iterations)` | Maximum mechanics solves in the viscosity iteration of the stress-dependent oxide (default 200). |
@@ -125,7 +150,7 @@ by default `Material::Si3N4`.
 | Method | Description |
 |--------|-------------|
 | `setMaskMaterial(material)` | Selects the material treated as the oxidation mask. |
-| `setMaskParameters(params)` | Replaces the elastic constants and creep of the mask (`viennals::OxidationMaskParameters`). The default is silicon nitride at the process temperature. |
+| `setMaskParameters(params)` | Replaces the elastic constants, creep, and built-in stress of the mask (`viennals::OxidationMaskParameters`). The default is silicon nitride at the process temperature, with a Young's modulus of 270 GPa, a Poisson ratio of 0.27, and the creep of Senez et al. (1996). The field `intrinsicStress` sets a built-in film stress in Pa, tension positive and equibiaxial in the film plane (default 0). |
 | `setMaskPermeabilityRatio(ratio)` | Lets the oxidant diffuse through the mask with the diffusivity of the oxide divided by `ratio` (default 0: impermeable). The mask thickness must span at least about three grid cells. |
 | `setMaskBarrierOnly(enable)` | Treats the mask as a diffusion barrier only: it is carried by the oxide and takes no part in the mechanics. This is exact for a mask covering the whole surface. |
 
@@ -153,7 +178,15 @@ controls the oxidation solver independently of the process ray-tracing
 |--------|-------------|
 | `estimatePlanarOxideThickness(initialOxideThickness)` | Returns the planar, stress-free Deal-Grove oxide thickness in µm for the current settings. |
 | `saveSurfaceMesh(domain, fileName)` | Writes a wrapped surface mesh without mutating the active simulation state. |
-| `saveVolumeMesh(domain, baseName)` | Writes a wrapped volume mesh and the solver fields (velocity, pressure, oxidant concentration, stress) to `<baseName>_oxide_fields.vtp`, plus `<baseName>_mask_fields.vtp` if a mask is present. |
+| `saveVolumeMesh(domain, baseName)` | Writes a wrapped volume mesh to `<baseName>_volume.vtu` and the solver fields to `<baseName>_oxide_fields.vtp`, plus `<baseName>_mask_fields.vtp` if a mask is present. |
+
+The oxide fields include `OxConcentration` (oxidant concentration relative to
+its equilibrium value), `OxMechanicsPressure` (pressure of the mechanics solve
+in Pa, compression positive), `OxPressure` (the pressure used by the diffusivity
+law), `OxViscosity` (viscosity relative to its low-stress value), `OxVelocity`
+(oxide velocity in µm/hr), and `OxStressR0` to `OxStressR2` (rows of the
+deviatoric stress in Pa). The mask fields include `MaskVelocity` and the rows of
+the mask stress, `MaskStressR0` to `MaskStressR2`.
 
 ## Example Usage
 
@@ -215,3 +248,14 @@ vps.Process(domain, model).apply()
 * [Fin Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/finOxidation)
 * [Trench Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/trenchOxidation)
 * [LOCOS Oxidation](https://github.com/ViennaTools/ViennaPS/tree/master/examples/locosOxidation)
+
+## References
+
+* B. E. Deal and A. S. Grove, J. Appl. Phys. 36, 3770 (1965). [doi:10.1063/1.1713945](https://doi.org/10.1063/1.1713945)
+* B. E. Deal, J. Electrochem. Soc. 125, 576 (1978). [doi:10.1149/1.2131502](https://doi.org/10.1149/1.2131502)
+* C. P. Ho, J. D. Plummer, S. E. Hansen, and R. W. Dutton, IEEE Trans. Electron Devices 30, 1438 (1983). [doi:10.1109/T-ED.1983.21322](https://doi.org/10.1109/T-ED.1983.21322)
+* H. Z. Massoud, J. D. Plummer, and E. A. Irene, J. Electrochem. Soc. 132, 2685 (1985). [doi:10.1149/1.2113648](https://doi.org/10.1149/1.2113648)
+* D.-B. Kao, J. P. McVittie, W. D. Nix, and K. C. Saraswat, IEEE Trans. Electron Devices 34, 1008 (1987). [doi:10.1109/T-ED.1987.23037](https://doi.org/10.1109/T-ED.1987.23037)
+* P. Sutardja and W. G. Oldham, IEEE Trans. Electron Devices 36, 2415 (1989). [doi:10.1109/16.43661](https://doi.org/10.1109/16.43661)
+* V. Senez, D. Collard, P. Ferreira, and B. Baccus, IEEE Trans. Electron Devices 43, 720 (1996). [doi:10.1109/16.491248](https://doi.org/10.1109/16.491248)
+* S. Spinner, J. Am. Ceram. Soc. 39, 113 (1956). [doi:10.1111/j.1151-2916.1956.tb15634.x](https://doi.org/10.1111/j.1151-2916.1956.tb15634.x)
