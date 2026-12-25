@@ -884,6 +884,22 @@ int main(int argc, char **argv) {
       // in the level set
       if (const char *e = std::getenv("PMC_THERMALPRODUCTS"))
         p.Mechanism.traceThermalProducts = std::atoi(e) != 0;
+      // PMC_SHAREIONS=0|1: a cell that a removal uncovers shares the
+      // adsorbates of its neighbourhood only when an ion removed the cell
+      // (Mechanism.shareIonsOnly), on by default; 0 shares on every removal
+      if (const char *e = std::getenv("PMC_SHAREIONS")) {
+        p.Mechanism.shareIonsOnly = std::atoi(e) != 0;
+        if (!p.Mechanism.shareIonsOnly)
+          std::cout << "  [cell set: adsorbates shared with uncovered cells on every removal (PMC_SHAREIONS=0)]\n";
+      }
+      // PMC_SETTLEBARE=0|1: the settling of a detached cell prefers a site
+      // next to a cell without adsorbate (Mechanism.settleBareByCoverage), on
+      // by default; 0 counts every silicon cell as bare
+      if (const char *e = std::getenv("PMC_SETTLEBARE")) {
+        p.Mechanism.settleBareByCoverage = std::atoi(e) != 0;
+        if (!p.Mechanism.settleBareByCoverage)
+          std::cout << "  [cell set: every silicon cell counts as bare for the settling (PMC_SETTLEBARE=0)]\n";
+      }
       // a film grows with the silane CVD's placement (voxelDeposit): the reach
       // of the coordination search, PMC_CVDRADIUS cell lengths (default 4, as in
       // the silane CVD of voxelDeposit)

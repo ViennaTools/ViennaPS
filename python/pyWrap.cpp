@@ -766,7 +766,10 @@ PYBIND11_MODULE(VIENNAPS_MODULE_NAME, module) {
             })
         .def_readwrite("radiiNm", &P::MechanismType::radiiNm)
         .def_readwrite("traceThermalProducts",
-                       &P::MechanismType::traceThermalProducts);
+                       &P::MechanismType::traceThermalProducts)
+        .def_readwrite("shareIonsOnly", &P::MechanismType::shareIonsOnly)
+        .def_readwrite("settleBareByCoverage",
+                       &P::MechanismType::settleBareByCoverage);
     py::class_<P::FluorocarbonType>(module, "VoxelPMCParametersFluorocarbon")
         .def(py::init<>())
         .def_readwrite("fluxCF2", &P::FluorocarbonType::fluxCF2)

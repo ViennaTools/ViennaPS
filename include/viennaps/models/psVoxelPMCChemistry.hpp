@@ -1332,10 +1332,11 @@ bool VoxelPMC<NumericType, D>::mFire(int r, const viennaray::CellHit<NumericType
       // nanometre is mixed (Guo, Bai and Sawin, J. Vac. Sci. Technol. A 27,
       // 388 (2009)), so an atom carries the adsorbate of its surroundings
       // before it is uncovered, as the level set's coverage, a field moving
-      // with the surface, has it. Each cell the removal uncovers therefore
-      // shares one composition with the exposed cells of its material around
-      // it (3^D neighbourhood). The adsorbates are moved, never created.
-      if (mNC_ > 0) {
+      // with the surface, has it. Each cell that the removal by an ion
+      // uncovers therefore shares one composition with the exposed cells of
+      // its material around it (3^D neighbourhood); with shareIonsOnly_ false
+      // every removal does. The adsorbates are moved, never created.
+      if (mNC_ > 0 && (byIon || !shareIonsOnly_)) {
         int q = 0;
         for (int d = 0; d < D; ++d)
           for (int sg = -1; sg <= 1; sg += 2, ++q) {

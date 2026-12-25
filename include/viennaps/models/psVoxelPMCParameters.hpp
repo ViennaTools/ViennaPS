@@ -120,6 +120,14 @@ template <typename NumericType> struct VoxelPMCParameters {
     /// the products of the thermal steps traced like those of the other
     /// steps; false: they leave the surface, as in the level set
     bool traceThermalProducts = false;
+    /// a cell that a removal uncovers shares the adsorbates of the exposed
+    /// cells around it when an ion removed the cell, since the ions mix the
+    /// top nanometre; false: on every removal
+    bool shareIonsOnly = true;
+    /// the settling of a detached cell prefers a site next to a cell without
+    /// adsorbate, as the cascade prefers a bare cell; false: every silicon
+    /// cell counts as bare for the settling in this mode
+    bool settleBareByCoverage = true;
   } Mechanism;
 
   /// FLUOROCARBON, the C2F6/SiO2 mechanism of Zhang & Kushner, JVST A 19, 524

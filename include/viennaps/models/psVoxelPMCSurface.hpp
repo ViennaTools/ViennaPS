@@ -162,7 +162,7 @@ bool VoxelPMC<NumericType, D>::settleOrphan(const std::array<int, D> &at) {
         for (int sg = -1; sg <= 1; sg += 2) {
           auto q = nb; q[d] += sg;
           const int qid = lattice_->cellId(q);
-          if (qid >= 0 && cells_.solid(qid) && !isMask(qid) && state_[qid] == Bare)
+          if (qid >= 0 && cells_.solid(qid) && !isMask(qid) && settleBare(qid))
             ++supBare;
         }
       const int rank = supBare > 0 ? 1 : 0;
@@ -230,7 +230,7 @@ bool VoxelPMC<NumericType, D>::settleOnto(const std::array<int, D> &at) {
           const int qid = lattice_->cellId(q);
           if (qid >= 0 && cells_.solid(qid) && surface_.attached(qid)) {
             ++sup;
-            if (!isMask(qid) && state_[qid] == Bare) ++supBare;
+            if (!isMask(qid) && settleBare(qid)) ++supBare;
           }
         }
       if (sup <= 0) continue;

@@ -1170,6 +1170,8 @@ private:
         throw std::invalid_argument("VoxelPMC: the Mechanism chemistry needs Mechanism.mechanism");
       setMechanism(mechanismTablesOf(*s.Mechanism.mechanism, *material_, s.Mechanism.radiiNm));
       setThermalProducts(s.Mechanism.traceThermalProducts);
+      setShareIonsOnly(s.Mechanism.shareIonsOnly);
+      setSettleBareByCoverage(s.Mechanism.settleBareByCoverage);
       setCVDRelaxSphere(s.growthReach);
       break;
     case Chemistry::SilaneCVD:
@@ -1539,6 +1541,8 @@ private:
   int mC_ = 4;                        ///< sites per cell face
   NumericType mNu_ = 4;               ///< ... before rounding (mechThermal)
   bool thermalProducts_ = false;      ///< products of thermal steps traced
+  bool shareIonsOnly_ = true;         ///< share adsorbates only on ion removals
+  bool settleBareByCov_ = true;       ///< settling: bare = no adsorbate
   int mNC_ = 0;                       ///< coverage species
   std::vector<std::uint8_t> mcount_;  ///< mNC_ adsorbate counts per cell
   int mGasNow_ = -1;                  ///< the gas deliver() is tracing
@@ -1804,6 +1808,16 @@ private:
     for (int i = 0; i < mNC_; ++i)
       mcount_[size_t(to) * mNC_ + i] = mcount_[size_t(from) * mNC_ + i];
     mNote(to);
+  }
+  /// whether the settling counts cell id as bare: the cascade state, or in
+  /// the mechanism mode with settleBareByCov_ no adsorbate on the cell
+  bool settleBare(int id) const {
+    if (mech_ && settleBareByCov_) {
+      for (int i = 0; i < mNC_; ++i)
+        if (mcount_[size_t(id) * mNC_ + i]) return false;
+      return true;
+    }
+    return state_[id] == Bare;
   }
   /// the solid cell id is made of: -1 for the mask (never removed)
   int mSolidOf(int id) const {
@@ -2237,6 +2251,12 @@ private:
   /// set's 0.424 to 0.58 (k = 10 /s, one site per cell face), against 0.425
   /// when it leaves.
   void setThermalProducts(bool traced) { thermalProducts_ = traced; }
+  /// share the adsorbates of the neighbourhood with an uncovered cell only
+  /// when an ion removed the cell (default); false: on every removal
+  void setShareIonsOnly(bool on) { shareIonsOnly_ = on; }
+  /// the settling counts a cell as bare when it holds no adsorbate
+  /// (mechanism mode, default); false: every silicon cell counts as bare
+  void setSettleBareByCoverage(bool on) { settleBareByCov_ = on; }
   /// PARALLEL TRANSPORT (drivers: PMC_PARALLEL, default the OpenMP threads):
   /// the particles of a step on this many threads, in batches (see
   /// parDeliver); 0 or 1: the batches on one thread, with the cells of any
